@@ -202,9 +202,7 @@ export function AdminConsoleModal({
     const configured = hasGitHubDirectConfig();
     setGhConfigured(configured);
     if (configured) {
-      setSaveStatus(
-        `GitHub Direct API 설정 저장 완료 (${saved.repo}@${saved.branch}) · 이제 정적 호스팅에서도 업로드/저장이 직접 작동합니다.`
-      );
+      setSaveStatus(`GitHub 연동 설정이 저장되었습니다 (${saved.repo}@${saved.branch}).`);
       setIsGitHubSettingsOpen(false);
     } else {
       setSaveStatus('GitHub Personal Access Token과 저장소(owner/repo)를 올바르게 입력해 주세요.');
@@ -215,7 +213,7 @@ export function AdminConsoleModal({
     clearGitHubDirectConfig();
     setGhConfig(getGitHubDirectConfig());
     setGhConfigured(false);
-    setSaveStatus('브라우저에 저장된 GitHub Direct API 설정이 초기화되었습니다.');
+    setSaveStatus('GitHub 연동 설정이 초기화되었습니다.');
   };
 
   // --------------------------------------------------------------------------
@@ -230,7 +228,7 @@ export function AdminConsoleModal({
     if (!file) return;
 
     setUploadingField(fieldKey);
-    setSaveStatus('이미지 리사이징(1600px 이하)·압축 및 업로드 중...');
+    setSaveStatus('사진을 최적화하여 업로드하는 중...');
 
     try {
       const base64 = await compressImageFile(file, 1600, 0.82);
@@ -353,7 +351,7 @@ export function AdminConsoleModal({
 
   const handleSaveAll = async () => {
     setIsSaving(true);
-    setSaveStatus('변경사항 저장 및 GitHub 원격 저장소에 푸시하는 중...');
+    setSaveStatus('변경사항을 저장하는 중...');
     const payload = buildCurrentPayload();
     setData(payload);
     setEditingActivityId(null);
@@ -375,15 +373,13 @@ export function AdminConsoleModal({
 
     if (result.success) {
       if (result.githubConfigured && result.githubSynced) {
-        setSaveStatus(
-          result.message || '저장 완료 및 GitHub 원격 저장소에 자동 푸시되었습니다!'
-        );
+        setSaveStatus(result.message || '모든 변경사항이 성공적으로 저장되었습니다!');
       } else if (result.githubConfigured && result.githubSynced === false) {
         setSaveStatus(
-          result.message || '서버에 저장되었으나 GitHub 자동 푸시 중 오류가 발생했습니다.'
+          result.message || '서버에는 저장되었으나 GitHub 반영 중 오류가 발생했습니다.'
         );
       } else {
-        setSaveStatus(result.message || '모든 변경사항이 영구 데이터베이스에 성공적으로 저장되었습니다!');
+        setSaveStatus(result.message || '모든 변경사항이 성공적으로 저장되었습니다!');
       }
       setTimeout(() => setSaveStatus(null), 5000);
     } else {
@@ -978,7 +974,7 @@ export function AdminConsoleModal({
           <button
             type="button"
             onClick={() => setIsGitHubSettingsOpen((prev) => !prev)}
-            title="GitHub Pages 직접 업로드/커밋 API 설정"
+            title="GitHub 저장소 연동 설정"
             className={`px-3 py-2 font-mono text-xs tracking-[0.12em] uppercase transition-colors flex items-center gap-1.5 border whitespace-nowrap shrink-0 ${
               ghConfigured
                 ? 'border-white/50 bg-white/10 text-white hover:bg-white hover:text-black'
@@ -1038,7 +1034,7 @@ export function AdminConsoleModal({
                 <span>GITHUB DIRECT API SETTINGS (정적 호스팅 / GITHUB.IO 직접 연동)</span>
               </h3>
               <p className="text-[11px] font-mono text-white/50 mt-0.5">
-                Token은 현재 브라우저 localStorage에만 저장되며, github.io에서도 사진 업로드 및 db.json · public/data/db.json · defaultData.ts 커밋이 직접 수행됩니다.
+                Token은 현재 브라우저에만 저장되며, 사진 업로드와 콘텐츠 저장이 GitHub 저장소에 바로 반영됩니다.
               </p>
             </div>
             <button
@@ -1447,12 +1443,13 @@ export function AdminConsoleModal({
                               </div>
                             ) : (
                               <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start font-mono text-xs">
-                                <div className="sm:col-span-5">
+                                {/* Left: Photo Preview + Caption directly underneath */}
+                                <div className="sm:col-span-6 space-y-2">
                                   <div className="relative aspect-[4/3] bg-neutral-900 border border-white/20 overflow-hidden">
                                     {block.content ? (
                                       <img
                                         src={resolveAssetUrl(block.content)}
-                                        alt={`본문 사진 #${blockIdx + 1}`}
+                                        alt={block.caption || `본문 사진 #${blockIdx + 1}`}
                                         className="w-full h-full object-cover"
                                       />
                                     ) : (
@@ -1461,9 +1458,26 @@ export function AdminConsoleModal({
                                       </div>
                                     )}
                                   </div>
+                                  <div>
+                                    <label className="block text-[10px] text-white/50 mb-1">
+                                      사진 아래 캡션 (선택사항 · 사진 바로 밑에 표시)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={block.caption || ''}
+                                      onChange={(e) =>
+                                        handleUpdateActivityBlock(blockIdx, {
+                                          caption: e.target.value,
+                                        })
+                                      }
+                                      placeholder="예: 백운대 정상 능선 구간"
+                                      className="w-full bg-neutral-950 border border-white/25 focus:border-white px-2.5 py-2 text-xs text-white font-sans text-center placeholder:text-white/30"
+                                    />
+                                  </div>
                                 </div>
 
-                                <div className="sm:col-span-7 space-y-2.5">
+                                {/* Right: Upload & Direct URL */}
+                                <div className="sm:col-span-6 space-y-2.5">
                                   <label className="block w-full py-2.5 px-3 bg-white/10 hover:bg-white hover:text-black border border-white/30 text-center font-mono text-xs uppercase cursor-pointer transition-colors">
                                     <span>
                                       {uploadingField === blockFieldKey
@@ -1488,23 +1502,6 @@ export function AdminConsoleModal({
                                   </label>
 
                                   <div>
-                                    <label className="block text-[10px] text-white/45 mb-1">
-                                      사진 설명 캡션 (선택사항 · 사진 아래 작은 글씨로 표시)
-                                    </label>
-                                    <input
-                                      type="text"
-                                      value={block.caption || ''}
-                                      onChange={(e) =>
-                                        handleUpdateActivityBlock(blockIdx, {
-                                          caption: e.target.value,
-                                        })
-                                      }
-                                      placeholder="예: 백운대 정상 능선 구간"
-                                      className="w-full bg-black border border-white/25 focus:border-white p-2 text-xs text-white font-sans"
-                                    />
-                                  </div>
-
-                                  <div>
                                     <label className="block text-[10px] text-white/40 mb-1">
                                       이미지 경로 직접 입력 (선택)
                                     </label>
@@ -1520,6 +1517,10 @@ export function AdminConsoleModal({
                                       className="w-full bg-black border border-white/20 p-1.5 text-[10px] text-white/60"
                                     />
                                   </div>
+
+                                  <p className="text-[11px] font-sans text-white/40 leading-relaxed pt-1">
+                                    왼쪽 사진 바로 아래 입력한 캡션은 실제 블로그 글에서도 사진 밑에 동일한 위치로 표시됩니다.
+                                  </p>
                                 </div>
                               </div>
                             )}
@@ -2102,12 +2103,13 @@ export function AdminConsoleModal({
                                 </div>
                               ) : (
                                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start font-mono text-xs">
-                                  <div className="sm:col-span-5">
+                                  {/* Left: Photo Preview + Caption directly underneath */}
+                                  <div className="sm:col-span-6 space-y-2">
                                     <div className="relative aspect-[4/3] bg-neutral-900 border border-white/20 overflow-hidden">
                                       {block.content ? (
                                         <img
                                           src={resolveAssetUrl(block.content)}
-                                          alt={`본문 사진 #${blockIdx + 1}`}
+                                          alt={block.caption || `본문 사진 #${blockIdx + 1}`}
                                           className="w-full h-full object-cover"
                                         />
                                       ) : (
@@ -2116,9 +2118,26 @@ export function AdminConsoleModal({
                                         </div>
                                       )}
                                     </div>
+                                    <div>
+                                      <label className="block text-[10px] text-white/50 mb-1">
+                                        사진 아래 캡션 (선택사항 · 사진 바로 밑에 표시)
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={block.caption || ''}
+                                        onChange={(e) =>
+                                          handleUpdateProductBlock(prod.id, blockIdx, {
+                                            caption: e.target.value,
+                                          })
+                                        }
+                                        placeholder="예: 성분표 비교 / 1팩당 단백질 20g 함유"
+                                        className="w-full bg-neutral-950 border border-white/25 focus:border-white px-2.5 py-2 text-xs text-white font-sans text-center placeholder:text-white/30"
+                                      />
+                                    </div>
                                   </div>
 
-                                  <div className="sm:col-span-7 space-y-2.5">
+                                  {/* Right: Upload & Direct URL */}
+                                  <div className="sm:col-span-6 space-y-2.5">
                                     <label className="block w-full py-2.5 px-3 bg-white/10 hover:bg-white hover:text-black border border-white/30 text-center font-mono text-xs uppercase cursor-pointer transition-colors">
                                       <span>
                                         {uploadingField === blockFieldKey
@@ -2145,23 +2164,6 @@ export function AdminConsoleModal({
                                     </label>
 
                                     <div>
-                                      <label className="block text-[10px] text-white/45 mb-1">
-                                        사진 설명 캡션 (선택사항 · 사진 아래 작은 글씨로 표시)
-                                      </label>
-                                      <input
-                                        type="text"
-                                        value={block.caption || ''}
-                                        onChange={(e) =>
-                                          handleUpdateProductBlock(prod.id, blockIdx, {
-                                            caption: e.target.value,
-                                          })
-                                        }
-                                        placeholder="예: 성분표 비교 / 1팩당 단백질 20g 함유"
-                                        className="w-full bg-black border border-white/25 focus:border-white p-2 text-xs text-white font-sans"
-                                      />
-                                    </div>
-
-                                    <div>
                                       <label className="block text-[10px] text-white/40 mb-1">
                                         이미지 경로 직접 입력 (선택)
                                       </label>
@@ -2177,6 +2179,10 @@ export function AdminConsoleModal({
                                         className="w-full bg-black border border-white/20 p-1.5 text-[10px] text-white/60"
                                       />
                                     </div>
+
+                                    <p className="text-[11px] font-sans text-white/40 leading-relaxed pt-1">
+                                      왼쪽 사진 바로 아래 입력한 캡션은 실제 블로그 글에서도 사진 밑에 동일한 위치로 표시됩니다.
+                                    </p>
                                   </div>
                                 </div>
                               )}
@@ -2195,6 +2201,28 @@ export function AdminConsoleModal({
                           <Plus size={14} />
                           <span>+ 본문 하단에 글(텍스트) 추가</span>
                         </button>
+
+                        <label className="px-4 py-2.5 bg-white/10 hover:bg-white hover:text-black text-white font-mono text-xs font-bold tracking-[0.14em] uppercase cursor-pointer transition-colors flex items-center gap-1.5 border border-white/40">
+                          <Upload size={14} />
+                          <span>
+                            {uploadingField === `prod-add-block-img-bottom-${prod.id}`
+                              ? '사진 업로드 중...'
+                              : '+ 본문 하단에 사진 업로드 추가'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="sr-only"
+                            onChange={(e) =>
+                              handleFileUpload(
+                                e,
+                                (newUrl) =>
+                                  handleAddProductBlock(prod.id, 'image', newUrl),
+                                `prod-add-block-img-bottom-${prod.id}`
+                              )
+                            }
+                          />
+                        </label>
                       </div>
                     </div>
                   </div>

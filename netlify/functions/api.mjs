@@ -558,12 +558,12 @@ async function commitMultipleTextFilesToGitHub(files, commitMessage) {
     return {
       ok: true,
       commitUrl,
-      message: `GitHub (${repo}@${branch}) 원격 저장소에 데이터 및 코멘트 변경사항이 커밋·푸시되었습니다.`,
+      message: '모든 변경사항이 성공적으로 저장되었습니다.',
     };
   } catch (err) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : 'GitHub 커밋 오류',
+      message: err instanceof Error ? err.message : 'GitHub 저장 오류',
     };
   }
 }
@@ -626,7 +626,7 @@ async function upsertFileToGitHub(repoPath, contentBuffer, commitMessage) {
       ok: true,
       commitUrl: putData?.commit?.html_url || null,
       downloadUrl: putData?.content?.download_url || null,
-      message: `GitHub (${repo}@${branch}) 원격 저장소에 커밋·푸시되었습니다.`,
+      message: 'GitHub에 저장되었습니다.',
     };
   } catch (err) {
     return {
@@ -851,7 +851,7 @@ export const handler = async (event) => {
       filename: finalFilename,
       githubUploaded: ghUpload.ok,
       message: ghUpload.ok
-        ? '사진이 GitHub 저장소에 영구 커밋·푸시되었습니다.'
+        ? '사진이 성공적으로 업로드되었습니다.'
         : '사진이 임시 적용되었습니다.',
     });
   }

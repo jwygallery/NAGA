@@ -895,8 +895,8 @@ export default function App() {
                                   referrerPolicy="no-referrer"
                                 />
                               </div>
-                              {block.caption && (
-                                <figcaption className="text-xs font-mono text-white/50 tracking-wider text-center pt-0.5 break-keep">
+                              {block.caption?.trim() && (
+                                <figcaption className="text-xs font-mono text-white/55 tracking-wider text-center pt-0.5 break-keep">
                                   {block.caption}
                                 </figcaption>
                               )}
@@ -1058,16 +1058,31 @@ export default function App() {
                     id="recovery-blog-post"
                     className="flex-1 flex flex-col max-w-3xl w-full mx-auto"
                   >
-                    {/* Top Back Navigation */}
-                    <div className="mb-6 sm:mb-8 flex items-center justify-between">
+                    {/* Top Back & Admin Edit Navigation */}
+                    <div className="mb-6 sm:mb-8 flex items-center justify-between gap-3">
                       <button
                         type="button"
                         onClick={() => navigateToHash('#/recovery')}
-                        className="text-xs font-mono tracking-[0.18em] uppercase text-white/70 hover:text-black hover:bg-white border border-white/30 px-4 py-2 hover:border-white transition-colors min-h-[44px] flex items-center gap-2"
+                        className="text-xs font-mono tracking-[0.18em] uppercase text-white/70 hover:text-black hover:bg-white border border-white/30 px-4 py-2 hover:border-white transition-colors min-h-[44px] flex items-center gap-2 whitespace-nowrap shrink-0"
                       >
                         <ArrowLeft size={13} />
                         <span>BACK TO RECOVERY</span>
                       </button>
+
+                      {isAdminLoggedIn && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminInitialTab('products');
+                            setAdminInitialEditActivityId(null);
+                            setIsAdminConsoleOpen(true);
+                          }}
+                          className="text-xs font-mono tracking-[0.16em] uppercase text-white/75 hover:text-black hover:bg-white border border-white/30 px-3.5 py-2 hover:border-white transition-colors min-h-[44px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        >
+                          <Edit2 size={13} />
+                          <span>EDIT POST</span>
+                        </button>
+                      )}
                     </div>
 
                     {/* Blog Post Header: 제목 (Title) & 작성 날짜 (Date) */}
@@ -1102,8 +1117,8 @@ export default function App() {
                                   referrerPolicy="no-referrer"
                                 />
                               </div>
-                              {block.caption && (
-                                <figcaption className="text-xs font-mono text-white/50 tracking-wider text-center pt-0.5 break-keep">
+                              {block.caption?.trim() && (
+                                <figcaption className="text-xs font-mono text-white/55 tracking-wider text-center pt-0.5 break-keep">
                                   {block.caption}
                                 </figcaption>
                               )}

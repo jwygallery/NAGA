@@ -596,10 +596,10 @@ async function commitMultipleTextFilesToGitHub(
     return {
       ok: true,
       commitUrl,
-      message: `GitHub (${repo}@${branch}) 저장소에 데이터 및 코멘트 변경사항 푸시 완료`,
+      message: '모든 변경사항이 저장되었습니다.',
     };
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : 'GitHub 커밋 중 오류';
+    const errMsg = err instanceof Error ? err.message : 'GitHub 저장 중 오류';
     githubSyncState.lastError = errMsg;
     return { ok: false, message: errMsg };
   }
@@ -674,7 +674,7 @@ async function upsertFileToGitHub(
       ok: true,
       commitUrl,
       downloadUrl,
-      message: `GitHub (${repo}@${branch}) 저장소에 푸시 완료`,
+      message: '사진이 저장되었습니다.',
     };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : 'GitHub 통신 중 알 수 없는 오류';
@@ -690,7 +690,7 @@ async function syncDatabaseToGitHub(reason: string, includeAppSourceFiles = fals
       ok: false,
       configured: false,
       message:
-        '로컬 서버에 저장 완료 (GitHub 자동 푸시를 사용하려면 환경변수에 GITHUB_TOKEN 및 GITHUB_REPO를 설정하세요)',
+        '서버에 저장되었습니다. (GitHub 자동 연동을 사용하려면 환경변수에 GITHUB_TOKEN 및 GITHUB_REPO를 설정하세요)',
     };
   }
 
@@ -1097,8 +1097,8 @@ app.post('/api/data', requireAdminAuth, async (req, res) => {
     githubCommitUrl: ghResult.commitUrl || null,
     message: ghResult.configured
       ? ghResult.ok
-        ? `서버 저장 및 ${ghResult.message}`
-        : `서버에는 저장되었으나 GitHub 푸시 실패: ${ghResult.message}`
+        ? '모든 변경사항이 성공적으로 저장되었습니다.'
+        : `서버에는 저장되었으나 GitHub 반영 실패: ${ghResult.message}`
       : '데이터가 서버에 저장되었습니다.',
   });
 });
@@ -1174,8 +1174,8 @@ app.post('/api/upload', requireAdminAuth, async (req, res) => {
       filename: finalFilename,
       githubUploaded,
       message: githubUploaded
-        ? '이미지가 업로드되었으며 GitHub 저장소에도 영구 반영되었습니다.'
-        : '이미지가 성공적으로 업로드되었습니다.',
+        ? '사진이 성공적으로 업로드 및 저장되었습니다.'
+        : '사진이 성공적으로 업로드되었습니다.',
     });
   } catch (err) {
     console.error('Upload error:', err);
@@ -1207,7 +1207,7 @@ app.post('/api/github/push', requireAdminAuth, async (req, res) => {
       success: false,
       configured: false,
       message:
-        '배포 환경변수에 GITHUB_TOKEN 과 GITHUB_REPO(예: owner/repo)를 설정하면 어드민 저장 시 GitHub 저장소로 자동 커밋·푸시됩니다.',
+        '환경변수에 GITHUB_TOKEN 과 GITHUB_REPO(예: owner/repo)를 설정하면 저장 시 GitHub에도 자동 반영됩니다.',
     });
   }
 

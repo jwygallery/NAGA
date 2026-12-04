@@ -317,12 +317,12 @@ export async function uploadImageViaGitHubDirect(
       ok: true,
       url: savedUrl,
       filename: finalFilename,
-      message: `GitHub (${cfg.repo}@${cfg.branch})에 이미지가 직접 업로드되었습니다.`,
+      message: '사진이 성공적으로 업로드되었습니다.',
     };
   } catch (err) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : 'GitHub API 이미지 업로드 중 오류',
+      message: err instanceof Error ? err.message : 'GitHub 사진 업로드 중 오류가 발생했습니다.',
     };
   }
 }
@@ -575,12 +575,12 @@ export async function commitDataViaGitHubDirect(
       { method: 'GET', headers, cache: 'no-store' }
     );
     if (!refRes.ok) {
-      throw new Error(`브랜치 참조 조회 실패 (${refRes.status})`);
+      throw new Error(`저장소 확인 실패 (${refRes.status})`);
     }
     const refJson = (await refRes.json()) as { object?: { sha?: string } };
     const latestCommitSha = refJson?.object?.sha;
     if (!latestCommitSha) {
-      throw new Error('최신 커밋 SHA를 찾을 수 없습니다.');
+      throw new Error('저장소 최신 상태를 확인할 수 없습니다.');
     }
 
     // 2. Get base tree SHA
@@ -589,12 +589,12 @@ export async function commitDataViaGitHubDirect(
       { method: 'GET', headers, cache: 'no-store' }
     );
     if (!commitRes.ok) {
-      throw new Error(`기준 커밋 조회 실패 (${commitRes.status})`);
+      throw new Error(`저장소 정보 조회 실패 (${commitRes.status})`);
     }
     const commitJson = (await commitRes.json()) as { tree?: { sha?: string } };
     const baseTreeSha = commitJson?.tree?.sha;
     if (!baseTreeSha) {
-      throw new Error('기준 트리 SHA를 찾을 수 없습니다.');
+      throw new Error('저장소 기준 정보를 확인할 수 없습니다.');
     }
 
     // 3. Create new tree with all 3 synchronized files
@@ -612,12 +612,12 @@ export async function commitDataViaGitHubDirect(
     });
     if (!treeRes.ok) {
       const errText = await treeRes.text();
-      throw new Error(`Git Tree 생성 실패 (${treeRes.status}): ${errText.slice(0, 140)}`);
+      throw new Error(`저장 데이터 준비 실패 (${treeRes.status}): ${errText.slice(0, 140)}`);
     }
     const treeJson = (await treeRes.json()) as { sha?: string };
     const newTreeSha = treeJson?.sha;
     if (!newTreeSha) {
-      throw new Error('새 트리 SHA가 반환되지 않았습니다.');
+      throw new Error('저장 데이터 준비 중 오류가 발생했습니다.');
     }
 
     // 4. Create atomic commit
@@ -632,7 +632,7 @@ export async function commitDataViaGitHubDirect(
     });
     if (!newCommitRes.ok) {
       const errText = await newCommitRes.text();
-      throw new Error(`Git Commit 생성 실패 (${newCommitRes.status}): ${errText.slice(0, 140)}`);
+      throw new Error(`저장 생성 실패 (${newCommitRes.status}): ${errText.slice(0, 140)}`);
     }
     const newCommitJson = (await newCommitRes.json()) as { sha?: string; html_url?: string };
     const newCommitSha = newCommitJson?.sha;
@@ -653,18 +653,18 @@ export async function commitDataViaGitHubDirect(
     );
     if (!updateRefRes.ok) {
       const errText = await updateRefRes.text();
-      throw new Error(`브랜치 업데이트 실패 (${updateRefRes.status}): ${errText.slice(0, 140)}`);
+      throw new Error(`저장 반영 실패 (${updateRefRes.status}): ${errText.slice(0, 140)}`);
     }
 
     return {
       ok: true,
       commitUrl,
-      message: `GitHub (${cfg.repo}@${cfg.branch})에 3중 데이터(db.json · public/data/db.json · defaultData.ts)가 원자적으로 커밋·푸시되었습니다.`,
+      message: '모든 변경사항이 성공적으로 저장되었습니다.',
     };
   } catch (err) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : 'GitHub 직접 커밋 중 오류가 발생했습니다.',
+      message: err instanceof Error ? err.message : 'GitHub 저장 중 오류가 발생했습니다.',
     };
   }
 }
