@@ -2,6 +2,66 @@
 // Atomically commits data/db.json, public/data/db.json, and src/defaultData.ts to GitHub
 // Also serves /uploads/:filename directly from GitHub so private repo raw tokens never expire
 
+import crypto from 'crypto';
+
+const NETLIFY_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function getNetlifySessionSecret() {
+  return (
+    (process.env.SESSION_SECRET || '').trim() ||
+    (process.env.ADMIN_PASSWORD || '').trim() ||
+    crypto.randomBytes(32).toString('hex')
+  );
+}
+
+function verifyTimingSafe(input, expected) {
+  const a = crypto.createHash('sha256').update(String(input), 'utf8').digest();
+  const b = crypto.createHash('sha256').update(String(expected), 'utf8').digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function issueNetlifyToken() {
+  const payload = Buffer.from(
+    JSON.stringify({
+      role: 'admin',
+      exp: Date.now() + NETLIFY_SESSION_TTL_MS,
+      nonce: crypto.randomBytes(8).toString('hex'),
+    }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getNetlifySessionSecret())
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyNetlifyAuth(event) {
+  const headers = event.headers || {};
+  const authHeader = headers.authorization || headers.Authorization || '';
+  const match = String(authHeader).match(/^Bearer\s+(.+)$/i);
+  const token = match ? match[1].trim() : '';
+  if (!token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', getNetlifySessionSecret())
+    .update(payload)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return parsed?.role === 'admin' && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
 function getGitHubConfig() {
   const token = (process.env.GITHUB_TOKEN || '').trim();
   const rawRepo = (process.env.GITHUB_REPO || '').trim();
@@ -80,6 +140,14 @@ function sanitizePayloadUrls(data) {
     copy.activities = copy.activities.map((a) => ({
       ...a,
       images: Array.isArray(a.images) ? a.images.map((img) => normalizeImageUrl(img)).filter(Boolean) : [],
+      blocks: Array.isArray(a.blocks)
+        ? a.blocks.map((b, bIdx) => ({
+            id: b.id || `${a.id || 'act'}-block-${bIdx}`,
+            type: b.type === 'image' ? 'image' : 'text',
+            content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+            caption: b.caption ?? '',
+          }))
+        : undefined,
     }));
   }
   if (Array.isArray(copy.products)) {
@@ -261,12 +329,55 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
   const normalizedActivities =
     Array.isArray(raw.activities) && raw.activities.length > 0
-      ? raw.activities.map((act) => ({
-          ...act,
-          images: Array.isArray(act.images)
+      ? raw.activities.map((act) => {
+          const normalizedImages = Array.isArray(act.images)
             ? act.images.map((img) => normalizeImageUrl(img)).filter(Boolean)
-            : [],
-        }))
+            : [];
+          const resolvedDescription = act.description ?? '';
+
+          let resolvedBlocks: RecoveryContentBlock[];
+          if (Array.isArray(act.blocks) && act.blocks.length > 0) {
+            resolvedBlocks = act.blocks.map((b, bIdx) => ({
+              id: b.id || \`\${act.id || 'act'}-block-\${bIdx}\`,
+              type: b.type === 'image' ? 'image' : 'text',
+              content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+              caption: b.caption ?? '',
+            }));
+          } else {
+            resolvedBlocks = [];
+            if (normalizedImages[0]) {
+              resolvedBlocks.push({
+                id: \`\${act.id || 'act'}-block-img-0\`,
+                type: 'image',
+                content: normalizedImages[0],
+                caption: '',
+              });
+            }
+            if (resolvedDescription.trim()) {
+              resolvedBlocks.push({
+                id: \`\${act.id || 'act'}-block-txt-0\`,
+                type: 'text',
+                content: resolvedDescription,
+                caption: '',
+              });
+            }
+            for (let i = 1; i < normalizedImages.length; i++) {
+              resolvedBlocks.push({
+                id: \`\${act.id || 'act'}-block-img-\${i}\`,
+                type: 'image',
+                content: normalizedImages[i],
+                caption: '',
+              });
+            }
+          }
+
+          return {
+            ...act,
+            description: resolvedDescription,
+            images: normalizedImages,
+            blocks: resolvedBlocks,
+          };
+        })
       : DEFAULT_NAGA_DATA.activities;
 
   const normalizedHeroSlides =
@@ -578,19 +689,35 @@ export const handler = async (event) => {
     }
   }
 
-  // 1. Admin Login
+  // 1. Admin Auth Status & Password-Only Login (uses ADMIN_PASSWORD env var)
+  if (route === '/auth/status' && method === 'GET') {
+    const configuredViaEnv = Boolean((process.env.ADMIN_PASSWORD || '').trim());
+    return jsonResponse(200, {
+      success: true,
+      needsSetup: false,
+      configuredViaEnv,
+    });
+  }
+
   if (route === '/auth/login' && method === 'POST') {
-    const { username, password } = body;
-    if (username === 'admin' && password === '1q2w3e4r!!') {
+    const { password } = body;
+    const expectedPassword = (process.env.ADMIN_PASSWORD || '').trim();
+    if (!expectedPassword) {
+      return jsonResponse(503, {
+        success: false,
+        message: '서버 환경변수에 ADMIN_PASSWORD가 설정되어 있지 않습니다.',
+      });
+    }
+    if (typeof password === 'string' && password && verifyTimingSafe(password, expectedPassword)) {
       return jsonResponse(200, {
         success: true,
-        token: 'naga-admin-session-' + Date.now(),
+        token: issueNetlifyToken(),
         message: '관리자 인증에 성공했습니다.',
       });
     }
     return jsonResponse(401, {
       success: false,
-      message: '아이디 또는 비밀번호가 올바르지 않습니다.',
+      message: '비밀번호가 올바르지 않습니다.',
     });
   }
 
@@ -630,6 +757,13 @@ export const handler = async (event) => {
 
   // 4. Save Site Data & Atomically Push data/db.json, public/data/db.json, and src/defaultData.ts to GitHub
   if ((route === '/data' || route === '/github/push') && method === 'POST') {
+    if (!verifyNetlifyAuth(event)) {
+      return jsonResponse(401, {
+        success: false,
+        unauthorized: true,
+        message: '관리자 인증이 필요합니다. 다시 로그인해 주세요.',
+      });
+    }
     const rawPayload = route === '/github/push' && body.data ? body.data : body;
     if (!rawPayload || typeof rawPayload !== 'object') {
       return jsonResponse(400, { success: false, message: '유효하지 않은 데이터입니다.' });
@@ -670,6 +804,13 @@ export const handler = async (event) => {
   // 5. Upload Image & Push to GitHub public/uploads/
   // Always returns permanent `/uploads/<filename>` path (never expiring ?token=... URLs)
   if (route === '/upload' && method === 'POST') {
+    if (!verifyNetlifyAuth(event)) {
+      return jsonResponse(401, {
+        success: false,
+        unauthorized: true,
+        message: '관리자 인증이 필요합니다. 다시 로그인해 주세요.',
+      });
+    }
     const { imageBase64, filename } = body;
     if (!imageBase64) {
       return jsonResponse(400, { success: false, message: '이미지 데이터가 없습니다.' });

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useId, useRef, useCallback } from 'react';
-import { ChevronLeft, ChevronRight, X, ArrowLeft, ArrowRight, Check } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ArrowLeft, ArrowRight, Check, Edit2 } from 'lucide-react';
 import { IMAGE_REGISTRY } from './imageRegistry';
 import { DEFAULT_NAGA_DATA, DEFAULT_JOIN_NOTICES, normalizeNagaData } from './defaultData';
 import { ActivityItem, ProductItem, HeroSlideItem, JoinNoticeData, JoinNoticeItem, NagaAppData } from './types';
@@ -133,9 +133,7 @@ export default function App() {
   const [activeSlide, setActiveSlide] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [selectedActivityId, setSelectedActivityId] = useState<string | null>(initialRoute.activityId);
-  const [modalSlideIndex, setModalSlideIndex] = useState(0);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(initialRoute.productId);
-  const [productPhotoIndex, setProductPhotoIndex] = useState(0);
 
   // Central Application Data with Server & Cache Sync
   const [appData, setAppData] = useState<NagaAppData>(() => {
@@ -243,9 +241,7 @@ export default function App() {
     const route = parseHashRoute(window.location.hash);
     setCurrentView(route.view);
     setSelectedActivityId(route.activityId);
-    setModalSlideIndex(0);
     setSelectedProductId(route.productId);
-    setProductPhotoIndex(0);
     if (route.view === 'join') {
       setSelectedJoinSessionId(route.joinSessionId || defaultJoinSessionIdRef.current);
       setFormSubmitted(false);
@@ -296,36 +292,33 @@ export default function App() {
     };
   }, [HERO_SLIDES]);
 
-  // Activity Detail Modal Accessibility: Escape key close & body scroll lock
-  useEffect(() => {
-    if (!selectedActivity) return;
-
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        navigateToHash('#/activities');
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [selectedActivity]);
-
-  // Admin Management State
-  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
-    try {
-      return !!sessionStorage.getItem('naga_admin_token');
-    } catch {
-      return false;
-    }
-  });
+  // Admin Management State (Bearer token held strictly in React memory)
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const isAdminLoggedIn = Boolean(adminToken);
   const [isAdminLoginOpen, setIsAdminLoginOpen] = useState(false);
   const [isAdminConsoleOpen, setIsAdminConsoleOpen] = useState(false);
+  const [adminInitialTab, setAdminInitialTab] = useState<'activities' | 'hero' | 'products' | 'notice' | null>(null);
+  const [adminInitialEditActivityId, setAdminInitialEditActivityId] = useState<string | null>(null);
+
+  const handleCloseAdminLogin = useCallback(() => setIsAdminLoginOpen(false), []);
+  const handleCloseAdminConsole = useCallback(() => {
+    setIsAdminConsoleOpen(false);
+    setAdminInitialTab(null);
+    setAdminInitialEditActivityId(null);
+  }, []);
+  const handleAdminLoginSuccess = useCallback((token: string) => {
+    setAdminToken(token);
+    setIsAdminConsoleOpen(true);
+  }, []);
+  const handleAdminLogout = useCallback(() => {
+    setAdminToken(null);
+    try {
+      sessionStorage.removeItem('naga_admin_token');
+    } catch {}
+    setIsAdminConsoleOpen(false);
+    setAdminInitialTab(null);
+    setAdminInitialEditActivityId(null);
+  }, []);
 
   const handleSaveAppData = async (updatedData: NagaAppData): Promise<SaveDataResult> => {
     const normalized = normalizeNagaData(updatedData);
@@ -348,14 +341,28 @@ export default function App() {
 
     // 2. Otherwise try Cloud Run / Express backend `/api/data`
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (adminToken) {
+        headers.Authorization = `Bearer ${adminToken}`;
+      }
       const res = await fetch('/api/data', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(normalized),
       });
       const contentType = res.headers.get('content-type') || '';
-      if (res.ok && contentType.includes('application/json')) {
-        const resData = await res.json();
+      const resData = contentType.includes('application/json') ? await res.json() : null;
+      if (res.status === 401) {
+        setAdminToken(null);
+        return {
+          success: false,
+          githubSynced: false,
+          githubConfigured: false,
+          message:
+            resData?.message || '관리자 세션이 만료되었습니다. 창을 닫고 다시 로그인해 주세요.',
+        };
+      }
+      if (res.ok && resData) {
         return {
           success: !!resData.success,
           githubSynced: !!resData.githubSynced,
@@ -379,15 +386,6 @@ export default function App() {
     };
   };
 
-  const nextModalSlide = () => {
-    if (!selectedActivity?.images?.length) return;
-    setModalSlideIndex((prev) => (prev + 1) % selectedActivity.images.length);
-  };
-
-  const prevModalSlide = () => {
-    if (!selectedActivity?.images?.length) return;
-    setModalSlideIndex((prev) => (prev - 1 + selectedActivity.images.length) % selectedActivity.images.length);
-  };
 
   // Selected Target Expedition for Join Form
   const TARGET_EXPEDITION_SESSION =
@@ -434,16 +432,24 @@ export default function App() {
     setTouchEndX(null);
   };
 
-  // Auto-slide effect for hero banner
+  // Auto-slide effect for hero banner (paused while admin modals are open)
   useEffect(() => {
-    if (currentView !== 'home' || isPaused || HERO_SLIDES.length <= 1) return;
+    if (
+      currentView !== 'home' ||
+      isPaused ||
+      isAdminLoginOpen ||
+      isAdminConsoleOpen ||
+      HERO_SLIDES.length <= 1
+    ) {
+      return;
+    }
 
     const timer = setInterval(() => {
       setActiveSlide((prev) => (prev + 1) % HERO_SLIDES.length);
     }, 4500);
 
     return () => clearInterval(timer);
-  }, [currentView, isPaused, HERO_SLIDES.length]);
+  }, [currentView, isPaused, isAdminLoginOpen, isAdminConsoleOpen, HERO_SLIDES.length]);
 
   const nextSlide = () => {
     if (HERO_SLIDES.length === 0) return;
@@ -744,267 +750,253 @@ export default function App() {
         )}
 
         {/* ==================================================================== */}
-        {/* VIEW 1: 1. ACTIVITIES (시간순 활동 목록 페이지) */}
+        {/* VIEW 1: 1. ACTIVITIES (시간순 활동 목록 & 블로그형 본문 포스트 뷰) */}
         {/* ==================================================================== */}
         {currentView === 'activities' && (
           <div id="activities-view" className="flex-1 flex flex-col max-w-7xl w-full mx-auto px-3.5 sm:px-8 py-6 sm:py-12">
-            {/* View Header with 1px border */}
-            <div className="border-b border-white/20 pb-4 mb-6 sm:mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div>
-                <h2 className="text-2xl sm:text-4xl font-syne font-bold uppercase tracking-tight text-white inline-flex items-baseline gap-2.5">
-                  <span className="font-sans font-bold tabular-nums">1.</span>
-                  <span>ACTIVITIES</span>
-                </h2>
-              </div>
-              <button
-                onClick={() => navigateToHash('#/')}
-                className="text-xs font-mono tracking-[0.18em] uppercase text-white/65 hover:text-white border border-white/25 px-3.5 py-2 self-start sm:self-auto hover:border-white transition-colors min-h-[44px] flex items-center gap-2"
-              >
-                <ArrowLeft size={13} />
-                <span>BACK TO HOME</span>
-              </button>
-            </div>
+            {selectedActivity ? (
+              /* ============================================================== */
+              /* ACTIVITY BLOG POST VIEW (로케이션 · 누적고도 · 이동거리 + 본문 블록) */
+              /* ============================================================== */
+              (() => {
+                const postBlocks =
+                  Array.isArray(selectedActivity.blocks) && selectedActivity.blocks.length > 0
+                    ? selectedActivity.blocks
+                    : [
+                        ...(selectedActivity.images?.[0]
+                          ? [
+                              {
+                                id: 'act-fallback-img-0',
+                                type: 'image' as const,
+                                content: selectedActivity.images[0],
+                                caption: '',
+                              },
+                            ]
+                          : []),
+                        ...(selectedActivity.description?.trim()
+                          ? [
+                              {
+                                id: 'act-fallback-txt-0',
+                                type: 'text' as const,
+                                content: selectedActivity.description,
+                              },
+                            ]
+                          : []),
+                        ...(selectedActivity.images?.slice(1) || []).map((img, idx) => ({
+                          id: `act-fallback-img-${idx + 1}`,
+                          type: 'image' as const,
+                          content: img,
+                          caption: '',
+                        })),
+                      ];
 
-            {/* Chronological Card List */}
-            <div className="space-y-3 sm:space-y-4">
-              {ACTIVITIES_DATA.map((act) => (
-                <div
-                  key={act.id}
-                  id={`activity-card-${act.id}`}
-                  onClick={() => navigateToHash(`#/activities/${encodeURIComponent(act.id)}`)}
-                  className="group cursor-pointer border border-white/20 hover:border-white bg-black p-4 sm:p-7 transition-all duration-200 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 active:border-white/80"
-                >
-                  <div className="flex-1 space-y-1.5 sm:space-y-2">
-                    <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-                      <span className="font-mono text-xs font-semibold tracking-[0.18em] text-white border border-white/40 px-2 sm:px-2.5 py-0.5 bg-white/5 tabular-nums">
-                        {act.code}
-                      </span>
-                      {act.date && (
-                        <span className="font-mono text-xs text-white/80 tracking-[0.14em] uppercase tabular-nums">
-                          {act.date}
-                        </span>
+                return (
+                  <article
+                    id="activity-blog-post"
+                    className="flex-1 flex flex-col max-w-3xl w-full mx-auto"
+                  >
+                    {/* Top Back Navigation */}
+                    <div className="mb-6 sm:mb-8 flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => navigateToHash('#/activities')}
+                        className="text-xs font-mono tracking-[0.18em] uppercase text-white/70 hover:text-black hover:bg-white border border-white/30 px-4 py-2 hover:border-white transition-colors min-h-[44px] flex items-center gap-2 whitespace-nowrap shrink-0"
+                      >
+                        <ArrowLeft size={13} />
+                        <span>BACK TO ACTIVITIES</span>
+                      </button>
+
+                      {isAdminLoggedIn && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminInitialTab('activities');
+                            setAdminInitialEditActivityId(selectedActivity.id);
+                            setIsAdminConsoleOpen(true);
+                          }}
+                          className="text-xs font-mono tracking-[0.16em] uppercase text-white/75 hover:text-black hover:bg-white border border-white/30 px-3.5 py-2 hover:border-white transition-colors min-h-[44px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        >
+                          <Edit2 size={13} />
+                          <span>EDIT POST</span>
+                        </button>
                       )}
-                      <span className="text-white/30">·</span>
-                      <span className="font-mono text-xs text-white/60 tracking-[0.14em] uppercase tabular-nums">
-                        {act.distance}
-                      </span>
-                      {act.keyPoints && (
-                        <>
-                          <span className="text-white/30">·</span>
-                          <span className="font-mono text-xs text-white/55 tracking-[0.06em]">
-                            {act.keyPoints}
-                          </span>
-                        </>
-                      )}
                     </div>
 
-                    <h3 className="text-base sm:text-xl font-syne font-bold tracking-tight text-white group-hover:text-white/90">
-                      {act.title}
-                    </h3>
-                  </div>
-
-                  <div className="flex items-center gap-2 sm:gap-3 self-end md:self-center font-mono text-xs tracking-[0.18em] uppercase text-white/70 group-hover:text-white py-1">
-                    <span>VIEW</span>
-                    <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Activity Detail Modal / Popup Layer */}
-            {selectedActivity && (
-              <div
-                id="activity-modal"
-                role="dialog"
-                aria-modal="true"
-                className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6"
-                onClick={() => navigateToHash('#/activities')}
-              >
-                <div
-                  className="bg-black border border-white text-white w-full max-w-2xl px-5 sm:px-8 space-y-5 sm:space-y-6 relative max-h-[85dvh] overflow-y-auto"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {/* Sticky Modal Header */}
-                  <div className="sticky top-0 z-30 bg-black border-b border-white/20 py-4 sm:py-5 flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2.5 flex-wrap font-mono text-xs tracking-[0.16em] uppercase tabular-nums">
-                        <span className="text-white border border-white/35 px-2 py-0.5 bg-white/5">
-                          {selectedActivity.code}
-                        </span>
-                        {selectedActivity.date && (
-                          <span className="text-white/75">{selectedActivity.date}</span>
-                        )}
-                      </div>
-                      <h3 className="text-lg sm:text-2xl font-syne font-bold uppercase tracking-tight mt-2 text-white break-words">
-                        {selectedActivity.title}
-                      </h3>
-                    </div>
-                    <button
-                      id="close-modal-btn"
-                      onClick={() => navigateToHash('#/activities')}
-                      className="border border-white/40 p-2.5 text-white hover:bg-white hover:text-black transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center shrink-0"
-                      aria-label="Close"
-                    >
-                      <X size={18} />
-                    </button>
-                  </div>
-
-                  {/* Modal Specs Table */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 text-xs font-mono tracking-[0.14em] sm:tracking-[0.15em] border border-white/20 p-3.5 sm:p-4 bg-white/[0.02]">
-                    <div>
-                      <span className="text-white/50 uppercase block text-[10px] sm:text-xs mb-0.5">LOCATION</span>
-                      <span className="text-white font-medium break-words">{selectedActivity.location}</span>
-                    </div>
-                    <div>
-                      <span className="text-white/50 uppercase block text-[10px] sm:text-xs mb-0.5">ELEVATION</span>
-                      <span className="text-white font-medium">{selectedActivity.elevation}</span>
-                    </div>
-                    <div>
-                      <span className="text-white/50 uppercase block text-[10px] sm:text-xs mb-0.5">REQUIRED GEAR</span>
-                      <span className="text-white font-medium break-words">{selectedActivity.gearRequired}</span>
-                    </div>
-                    <div>
-                      <span className="text-white/50 uppercase block text-[10px] sm:text-xs mb-0.5">RECOVERY</span>
-                      <span className="text-white font-medium break-words">{selectedActivity.recoveryProtocol}</span>
-                    </div>
-                  </div>
-
-                  {/* Detailed Description */}
-                  <div className="space-y-2">
-                    <span className="font-mono text-xs tracking-[0.18em] text-white/50 uppercase block">
-                      DESCRIPTION
-                    </span>
-                    <p className="text-xs sm:text-sm leading-relaxed text-white/90 font-sans break-words">
-                      {selectedActivity.description}
-                    </p>
-                  </div>
-
-                  {/* Photo Slide Carousel */}
-                  {selectedActivity.images && selectedActivity.images.length > 0 && (
-                    <div className="space-y-2.5 pt-1">
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-[11px] tracking-[0.18em] text-white/50 uppercase">
-                          PHOTOS
-                        </span>
-                        <span className="font-mono text-[11px] tracking-[0.18em] text-white/70 tabular-nums">
-                          [ {String((modalSlideIndex % selectedActivity.images.length) + 1).padStart(2, '0')} /{' '}
-                          {String(selectedActivity.images.length).padStart(2, '0')} ]
-                        </span>
-                      </div>
-
-                      <div className="relative w-full aspect-[4/3] max-h-[440px] bg-zinc-900 border border-white/20 overflow-hidden group mx-auto">
-                        {/* Slide Images */}
-                        {selectedActivity.images.map((imgSrc, idx) => (
-                          <div
-                            key={idx}
-                            className={`absolute inset-0 bg-zinc-900 transition-opacity duration-300 ${
-                              idx === modalSlideIndex ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'
-                            }`}
-                          >
-                            <img
-                              src={resolveAssetUrl(imgSrc)}
-                              alt={`${selectedActivity.title} photo ${idx + 1}`}
-                              className="w-full h-full object-cover"
-                              decoding="async"
-                              referrerPolicy="no-referrer"
-                            />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent pointer-events-none" />
-                          </div>
-                        ))}
-
-                        {/* Navigation Arrows */}
-                        {selectedActivity.images.length > 1 && (
-                          <div className="absolute inset-y-0 left-0 right-0 z-20 flex items-center justify-between px-3 pointer-events-none">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                prevModalSlide();
-                              }}
-                              className="pointer-events-auto w-8 h-8 sm:w-9 sm:h-9 bg-black/70 hover:bg-white hover:text-black border border-white/40 text-white flex items-center justify-center transition-colors active:scale-95"
-                              aria-label="Previous Photo"
-                            >
-                              <ChevronLeft size={16} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                nextModalSlide();
-                              }}
-                              className="pointer-events-auto w-8 h-8 sm:w-9 sm:h-9 bg-black/70 hover:bg-white hover:text-black border border-white/40 text-white flex items-center justify-center transition-colors active:scale-95"
-                              aria-label="Next Photo"
-                            >
-                              <ChevronRight size={16} />
-                            </button>
+                    {/* Blog Post Header: 제목 · 날짜 · 로케이션 · 누적고도 · 이동거리 */}
+                    <header className="border-b border-white/25 pb-6 sm:pb-8 mb-8 sm:mb-10 space-y-4 sm:space-y-5">
+                      <div className="space-y-2.5">
+                        {(selectedActivity.code || selectedActivity.date) && (
+                          <div className="flex items-center gap-2.5 flex-wrap text-xs font-mono tracking-[0.16em] uppercase text-white/60 tabular-nums">
+                            {selectedActivity.code && (
+                              <span className="text-white/85 font-semibold">
+                                {selectedActivity.code}
+                              </span>
+                            )}
+                            {selectedActivity.code && selectedActivity.date && (
+                              <span aria-hidden="true" className="text-white/30">
+                                ·
+                              </span>
+                            )}
+                            {selectedActivity.date && <time>{selectedActivity.date}</time>}
                           </div>
                         )}
 
-                        {/* Slide Indicators / Dots at Bottom */}
-                        {selectedActivity.images.length > 1 && (
-                          <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-black/60 px-2.5 py-1 border border-white/20 max-w-[90%] overflow-x-auto no-scrollbar">
-                            {selectedActivity.images.map((_, idx) => (
-                              <button
-                                key={idx}
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setModalSlideIndex(idx);
-                                }}
-                                aria-label={`Go to slide ${idx + 1}`}
-                                className={`h-1.5 shrink-0 transition-all ${
-                                  idx === modalSlideIndex ? 'w-5 bg-white' : 'w-1.5 bg-white/40 hover:bg-white/70'
-                                }`}
-                              />
-                            ))}
-                          </div>
-                        )}
+                        <h1 className="text-2xl sm:text-4xl font-syne font-bold tracking-[-0.02em] text-white leading-snug break-keep">
+                          {selectedActivity.title}
+                        </h1>
                       </div>
 
-                      {/* Thumbnail Strip for Quick Photo Selection */}
-                      {selectedActivity.images.length > 1 && (
-                        <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 pt-1">
-                          {selectedActivity.images.map((imgSrc, idx) => (
-                            <button
-                              key={idx}
-                              type="button"
-                              onClick={() => setModalSlideIndex(idx)}
-                              className={`relative aspect-[4/3] bg-zinc-900 border overflow-hidden transition-all ${
-                                idx === modalSlideIndex
-                                  ? 'border-white ring-1 ring-white opacity-100'
-                                  : 'border-white/20 opacity-50 hover:opacity-85'
-                              }`}
-                            >
-                              <img
-                                src={resolveAssetUrl(imgSrc)}
-                                alt={`Thumbnail ${idx + 1}`}
-                                className="w-full h-full object-cover"
-                                loading="lazy"
-                                decoding="async"
-                                referrerPolicy="no-referrer"
-                              />
-                            </button>
-                          ))}
+                      {/* Activity Specs Strip: Location · Elevation · Distance */}
+                      <dl className="grid grid-cols-1 sm:grid-cols-3 border border-white/20 bg-white/[0.02] divide-y sm:divide-y-0 sm:divide-x divide-white/15">
+                        <div className="px-4 py-3 sm:py-3.5 space-y-1">
+                          <dt className="text-[10px] font-mono tracking-[0.18em] text-white/45 uppercase">
+                            LOCATION
+                          </dt>
+                          <dd className="text-xs sm:text-sm font-sans text-white font-medium break-keep leading-snug">
+                            {selectedActivity.location || '-'}
+                          </dd>
                         </div>
-                      )}
+                        <div className="px-4 py-3 sm:py-3.5 space-y-1">
+                          <dt className="text-[10px] font-mono tracking-[0.18em] text-white/45 uppercase">
+                            ELEVATION
+                          </dt>
+                          <dd className="text-xs sm:text-sm font-mono text-white font-medium tabular-nums leading-snug">
+                            {selectedActivity.elevation || '-'}
+                          </dd>
+                        </div>
+                        <div className="px-4 py-3 sm:py-3.5 space-y-1">
+                          <dt className="text-[10px] font-mono tracking-[0.18em] text-white/45 uppercase">
+                            DISTANCE
+                          </dt>
+                          <dd className="text-xs sm:text-sm font-mono text-white font-medium tabular-nums leading-snug">
+                            {selectedActivity.distance || '-'}
+                          </dd>
+                        </div>
+                      </dl>
+                    </header>
+
+                    {/* Blog Post Body: 사용자가 배치한 순서대로 사진과 글이 스크롤되며 노출 (원본 비율 유지) */}
+                    <div className="space-y-7 sm:space-y-9">
+                      {postBlocks.map((block, idx) => {
+                        if (block.type === 'image') {
+                          if (!block.content) return null;
+                          return (
+                            <figure key={block.id || idx} className="space-y-2">
+                              <div className="w-full border border-white/20 bg-zinc-900 overflow-hidden">
+                                <img
+                                  src={resolveAssetUrl(block.content)}
+                                  alt={
+                                    block.caption ||
+                                    `${selectedActivity.title} 본문 사진 ${idx + 1}`
+                                  }
+                                  className="w-full h-auto object-contain"
+                                  loading="lazy"
+                                  decoding="async"
+                                  referrerPolicy="no-referrer"
+                                />
+                              </div>
+                              {block.caption && (
+                                <figcaption className="text-xs font-mono text-white/50 tracking-wider text-center pt-0.5 break-keep">
+                                  {block.caption}
+                                </figcaption>
+                              )}
+                            </figure>
+                          );
+                        }
+
+                        return (
+                          <div
+                            key={block.id || idx}
+                            className="text-sm sm:text-base font-sans text-white/90 leading-relaxed sm:leading-loose whitespace-pre-line break-keep"
+                          >
+                            {block.content}
+                          </div>
+                        );
+                      })}
                     </div>
-                  )}
 
-                  {/* Sticky Modal Footer */}
-                  <div className="sticky bottom-0 z-30 bg-black border-t border-white/20 py-4 flex items-center justify-between gap-3">
-                    <span className="font-mono text-[11px] tracking-[0.15em] text-white/40 uppercase">
-                      {selectedActivity.distance} · {selectedActivity.elevation}
-                    </span>
-
-                    <button
-                      onClick={() => navigateToHash('#/activities')}
-                      className="px-6 py-2.5 border border-white/40 hover:border-white hover:bg-white hover:text-black text-white font-mono text-xs tracking-[0.2em] uppercase transition-colors text-center"
-                    >
-                      [ CLOSE ]
-                    </button>
+                    {/* Bottom Back Button */}
+                    <div className="mt-12 sm:mt-16 pt-8 border-t border-white/20">
+                      <button
+                        type="button"
+                        onClick={() => navigateToHash('#/activities')}
+                        className="w-full sm:w-auto px-6 py-3.5 border border-white/40 hover:border-white hover:bg-white hover:text-black text-white font-mono text-xs font-bold tracking-[0.18em] uppercase transition-colors flex items-center justify-center gap-2 min-h-[44px]"
+                      >
+                        <ArrowLeft size={13} />
+                        <span>BACK TO ACTIVITIES</span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              })()
+            ) : (
+              /* ============================================================== */
+              /* ACTIVITIES CHRONOLOGICAL LIST                                  */
+              /* ============================================================== */
+              <>
+                {/* View Header with 1px border */}
+                <div className="border-b border-white/20 pb-4 mb-6 sm:mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                  <div>
+                    <h2 className="text-2xl sm:text-4xl font-syne font-bold uppercase tracking-tight text-white inline-flex items-baseline gap-2.5">
+                      <span className="font-sans font-bold tabular-nums">1.</span>
+                      <span>ACTIVITIES</span>
+                    </h2>
                   </div>
+                  <button
+                    onClick={() => navigateToHash('#/')}
+                    className="text-xs font-mono tracking-[0.18em] uppercase text-white/65 hover:text-white border border-white/25 px-3.5 py-2 self-start sm:self-auto hover:border-white transition-colors min-h-[44px] flex items-center gap-2"
+                  >
+                    <ArrowLeft size={13} />
+                    <span>BACK TO HOME</span>
+                  </button>
                 </div>
-              </div>
+
+                {/* Chronological Card List */}
+                <div className="space-y-3 sm:space-y-4">
+                  {ACTIVITIES_DATA.map((act) => (
+                    <div
+                      key={act.id}
+                      id={`activity-card-${act.id}`}
+                      onClick={() => navigateToHash(`#/activities/${encodeURIComponent(act.id)}`)}
+                      className="group cursor-pointer border border-white/20 hover:border-white bg-black p-4 sm:p-7 transition-all duration-200 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 active:border-white/80"
+                    >
+                      <div className="flex-1 space-y-1.5 sm:space-y-2">
+                        <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+                          <span className="font-mono text-xs font-semibold tracking-[0.18em] text-white border border-white/40 px-2 sm:px-2.5 py-0.5 bg-white/5 tabular-nums">
+                            {act.code}
+                          </span>
+                          {act.date && (
+                            <span className="font-mono text-xs text-white/80 tracking-[0.14em] uppercase tabular-nums">
+                              {act.date}
+                            </span>
+                          )}
+                          <span className="text-white/30">·</span>
+                          <span className="font-mono text-xs text-white/60 tracking-[0.14em] uppercase tabular-nums">
+                            {act.distance}
+                          </span>
+                          {act.keyPoints && (
+                            <>
+                              <span className="text-white/30">·</span>
+                              <span className="font-mono text-xs text-white/55 tracking-[0.06em]">
+                                {act.keyPoints}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <h3 className="text-base sm:text-xl font-syne font-bold tracking-tight text-white group-hover:text-white/90">
+                          {act.title}
+                        </h3>
+                      </div>
+
+                      <div className="flex items-center gap-2 sm:gap-3 self-end md:self-center font-mono text-xs tracking-[0.18em] uppercase text-white/70 group-hover:text-white py-1 whitespace-nowrap shrink-0">
+                        <span>READ POST</span>
+                        <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
 
             {/* View Sub-footer */}
@@ -1551,18 +1543,12 @@ export default function App() {
       </main>
 
       {/* ==================================================================== */}
-      {/* ADMIN AUTHENTICATION MODAL (ID: admin, PW: 1q2w3e4r!!) */}
+      {/* ADMIN AUTHENTICATION MODAL */}
       {/* ==================================================================== */}
       <AdminLoginModal
         isOpen={isAdminLoginOpen}
-        onClose={() => setIsAdminLoginOpen(false)}
-        onLoginSuccess={(token) => {
-          setIsAdminLoggedIn(true);
-          try {
-            sessionStorage.setItem('naga_admin_token', token);
-          } catch {}
-          setIsAdminConsoleOpen(true);
-        }}
+        onClose={handleCloseAdminLogin}
+        onLoginSuccess={handleAdminLoginSuccess}
       />
 
       {/* ==================================================================== */}
@@ -1570,15 +1556,12 @@ export default function App() {
       {/* ==================================================================== */}
       <AdminConsoleModal
         isOpen={isAdminConsoleOpen}
-        onClose={() => setIsAdminConsoleOpen(false)}
-        onLogout={() => {
-          setIsAdminLoggedIn(false);
-          try {
-            sessionStorage.removeItem('naga_admin_token');
-          } catch {}
-          setIsAdminConsoleOpen(false);
-        }}
+        onClose={handleCloseAdminConsole}
+        onLogout={handleAdminLogout}
         initialData={appData}
+        adminToken={adminToken}
+        initialTab={adminInitialTab}
+        initialEditActivityId={adminInitialEditActivityId}
         onSaveData={handleSaveAppData}
       />
     </div>

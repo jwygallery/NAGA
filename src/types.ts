@@ -11,6 +11,7 @@ export interface ActivityItem {
   recoveryProtocol: string;
   description: string;
   images: string[];
+  blocks?: RecoveryContentBlock[];
 }
 
 export interface RecoveryContentBlock {

@@ -477,12 +477,55 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
   const normalizedActivities =
     Array.isArray(raw.activities) && raw.activities.length > 0
-      ? raw.activities.map((act) => ({
-          ...act,
-          images: Array.isArray(act.images)
+      ? raw.activities.map((act) => {
+          const normalizedImages = Array.isArray(act.images)
             ? act.images.map((img) => normalizeImageUrl(img)).filter(Boolean)
-            : [],
-        }))
+            : [];
+          const resolvedDescription = act.description ?? '';
+
+          let resolvedBlocks: RecoveryContentBlock[];
+          if (Array.isArray(act.blocks) && act.blocks.length > 0) {
+            resolvedBlocks = act.blocks.map((b, bIdx) => ({
+              id: b.id || \`\${act.id || 'act'}-block-\${bIdx}\`,
+              type: b.type === 'image' ? 'image' : 'text',
+              content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+              caption: b.caption ?? '',
+            }));
+          } else {
+            resolvedBlocks = [];
+            if (normalizedImages[0]) {
+              resolvedBlocks.push({
+                id: \`\${act.id || 'act'}-block-img-0\`,
+                type: 'image',
+                content: normalizedImages[0],
+                caption: '',
+              });
+            }
+            if (resolvedDescription.trim()) {
+              resolvedBlocks.push({
+                id: \`\${act.id || 'act'}-block-txt-0\`,
+                type: 'text',
+                content: resolvedDescription,
+                caption: '',
+              });
+            }
+            for (let i = 1; i < normalizedImages.length; i++) {
+              resolvedBlocks.push({
+                id: \`\${act.id || 'act'}-block-img-\${i}\`,
+                type: 'image',
+                content: normalizedImages[i],
+                caption: '',
+              });
+            }
+          }
+
+          return {
+            ...act,
+            description: resolvedDescription,
+            images: normalizedImages,
+            blocks: resolvedBlocks,
+          };
+        })
       : DEFAULT_NAGA_DATA.activities;
 
   const normalizedHeroSlides =

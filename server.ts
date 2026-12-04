@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express from 'express';
 import http from 'http';
 import path from 'path';
@@ -17,11 +18,127 @@ const isProduction = process.env.NODE_ENV === 'production';
 // Directories & Files
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
+const ADMIN_AUTH_FILE = path.join(DATA_DIR, '.admin-auth.json');
 const PUBLIC_DATA_DIR = path.join(__dirname, 'public', 'data');
 const PUBLIC_DB_FILE = path.join(PUBLIC_DATA_DIR, 'db.json');
 const DEFAULT_DATA_TS_FILE = path.join(__dirname, 'src', 'defaultData.ts');
-const UPLOADS_DIR = path.join(__dirname, 'public', 'uploads');
-const IMAGES_DIR = path.join(__dirname, 'public', 'images');
+const UPLOADS_DIR = path.resolve(__dirname, 'public', 'uploads');
+const IMAGES_DIR = path.resolve(__dirname, 'public', 'images');
+
+// Ephemeral HMAC session signing secret (reads process.env.SESSION_SECRET if provided)
+const SESSION_SECRET =
+  (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface ClaimedAdminAuth {
+  salt: string;
+  hash: string;
+  claimedAt: string;
+}
+
+function hashPasswordScrypt(password: string, saltHex?: string): { salt: string; hash: string } {
+  const salt = saltHex || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64);
+  return { salt, hash: derived.toString('hex') };
+}
+
+function verifyPasswordScrypt(password: string, salt: string, expectedHashHex: string): boolean {
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHashHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function verifyTimingSafeString(input: string, expected: string): boolean {
+  const inputDigest = crypto.createHash('sha256').update(input, 'utf8').digest();
+  const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(inputDigest, expectedDigest);
+}
+
+function readClaimedAdminAuth(): ClaimedAdminAuth | null {
+  try {
+    if (!fs.existsSync(ADMIN_AUTH_FILE)) return null;
+    const raw = JSON.parse(fs.readFileSync(ADMIN_AUTH_FILE, 'utf-8')) as Partial<ClaimedAdminAuth>;
+    if (typeof raw?.salt === 'string' && typeof raw?.hash === 'string' && raw.salt && raw.hash) {
+      return {
+        salt: raw.salt,
+        hash: raw.hash,
+        claimedAt: typeof raw.claimedAt === 'string' ? raw.claimedAt : '',
+      };
+    }
+  } catch {}
+  return null;
+}
+
+function getAdminAuthStatus() {
+  const configuredViaEnv = Boolean((process.env.ADMIN_PASSWORD || '').trim());
+  const claimed = Boolean(readClaimedAdminAuth());
+  return {
+    configuredViaEnv,
+    claimed,
+    needsSetup: !configuredViaEnv && !claimed,
+  };
+}
+
+function issueAdminSessionToken(): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      role: 'admin',
+      exp: Date.now() + SESSION_TTL_MS,
+      nonce: crypto.randomBytes(8).toString('hex'),
+    }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminSessionToken(token: string | undefined | null): boolean {
+  if (!token || typeof token !== 'string') return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return false;
+
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return false;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      role?: string;
+      exp?: number;
+    };
+    return parsed?.role === 'admin' && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function requireAdminAuth(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const authHeader = req.headers.authorization || '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const token = match ? match[1].trim() : '';
+  if (!verifyAdminSessionToken(token)) {
+    return res.status(401).json({
+      success: false,
+      unauthorized: true,
+      message: '관리자 인증이 만료되었거나 유효하지 않습니다. 다시 로그인해 주세요.',
+    });
+  }
+  return next();
+}
 
 // In-memory cache for site data so GET /api/data responds immediately without hitting GitHub or disk repeatedly
 let cachedAppData: NagaAppData | null = null;
@@ -193,12 +310,55 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
   const normalizedActivities =
     Array.isArray(raw.activities) && raw.activities.length > 0
-      ? raw.activities.map((act) => ({
-          ...act,
-          images: Array.isArray(act.images)
+      ? raw.activities.map((act) => {
+          const normalizedImages = Array.isArray(act.images)
             ? act.images.map((img) => normalizeImageUrl(img)).filter(Boolean)
-            : [],
-        }))
+            : [];
+          const resolvedDescription = act.description ?? '';
+
+          let resolvedBlocks: RecoveryContentBlock[];
+          if (Array.isArray(act.blocks) && act.blocks.length > 0) {
+            resolvedBlocks = act.blocks.map((b, bIdx) => ({
+              id: b.id || \`\${act.id || 'act'}-block-\${bIdx}\`,
+              type: b.type === 'image' ? 'image' : 'text',
+              content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+              caption: b.caption ?? '',
+            }));
+          } else {
+            resolvedBlocks = [];
+            if (normalizedImages[0]) {
+              resolvedBlocks.push({
+                id: \`\${act.id || 'act'}-block-img-0\`,
+                type: 'image',
+                content: normalizedImages[0],
+                caption: '',
+              });
+            }
+            if (resolvedDescription.trim()) {
+              resolvedBlocks.push({
+                id: \`\${act.id || 'act'}-block-txt-0\`,
+                type: 'text',
+                content: resolvedDescription,
+                caption: '',
+              });
+            }
+            for (let i = 1; i < normalizedImages.length; i++) {
+              resolvedBlocks.push({
+                id: \`\${act.id || 'act'}-block-img-\${i}\`,
+                type: 'image',
+                content: normalizedImages[i],
+                caption: '',
+              });
+            }
+          }
+
+          return {
+            ...act,
+            description: resolvedDescription,
+            images: normalizedImages,
+            blocks: resolvedBlocks,
+          };
+        })
       : DEFAULT_NAGA_DATA.activities;
 
   const normalizedHeroSlides =
@@ -692,12 +852,15 @@ const staticImageOptions = {
 // On Cloud Run restart when public/uploads/ is empty, fetches once from GitHub, writes to local disk, and caches immutably
 app.get('/uploads/:filename', async (req, res) => {
   const filename = path.basename(req.params.filename || '');
-  if (!filename) {
+  if (!filename || filename === '.' || filename === '..') {
     return res.status(404).end();
   }
 
   const mimeType = getMimeTypeFromFilename(filename);
-  const localPath = path.join(UPLOADS_DIR, filename);
+  const localPath = path.resolve(UPLOADS_DIR, filename);
+  if (!localPath.startsWith(UPLOADS_DIR + path.sep)) {
+    return res.status(400).end();
+  }
 
   try {
     if (fs.existsSync(localPath)) {
@@ -784,19 +947,114 @@ function writeDatabase(data: unknown) {
 // API ROUTES
 // ============================================================================
 
-// 1. Admin Authentication
+// 1. Admin Authentication Status (checks whether env passcode or first-run claimed hash exists)
+app.get('/api/auth/status', (_req, res) => {
+  const status = getAdminAuthStatus();
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  return res.json({
+    success: true,
+    needsSetup: status.needsSetup,
+    configuredViaEnv: status.configuredViaEnv,
+  });
+});
+
+// 1-b. One-Time First-Run Admin Password Setup (locked once claimed or when ADMIN_PASSWORD env is set)
+app.post('/api/auth/setup', (req, res) => {
+  const status = getAdminAuthStatus();
+  if (!status.needsSetup) {
+    return res.status(403).json({
+      success: false,
+      message: '이미 관리자 비밀번호가 설정되어 있습니다.',
+    });
+  }
+
+  const { password } = req.body || {};
+  if (typeof password !== 'string' || password.length < 6) {
+    return res.status(400).json({
+      success: false,
+      message: '비밀번호는 최소 6자 이상으로 입력해 주세요.',
+    });
+  }
+
+  const { salt, hash } = hashPasswordScrypt(password);
+  const record: ClaimedAdminAuth = {
+    salt,
+    hash,
+    claimedAt: new Date().toISOString(),
+  };
+
+  try {
+    fs.writeFileSync(ADMIN_AUTH_FILE, JSON.stringify(record, null, 2), {
+      encoding: 'utf-8',
+      flag: 'wx',
+      mode: 0o600,
+    });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EEXIST') {
+      return res.status(409).json({
+        success: false,
+        message: '이미 관리자 비밀번호가 설정되었습니다. 로그인해 주세요.',
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      message: '관리자 비밀번호 저장 중 오류가 발생했습니다.',
+    });
+  }
+
+  return res.json({
+    success: true,
+    token: issueAdminSessionToken(),
+    message: '관리자 비밀번호가 설정되어 로그인되었습니다.',
+  });
+});
+
+// 1-c. Password-Only Admin Authentication (verified server-side only)
 app.post('/api/auth/login', (req, res) => {
-  const { username, password } = req.body || {};
-  if (username === 'admin' && password === '1q2w3e4r!!') {
+  const { password } = req.body || {};
+  if (typeof password !== 'string' || !password) {
+    return res.status(400).json({
+      success: false,
+      message: '비밀번호를 입력해 주세요.',
+    });
+  }
+
+  const envPassword = (process.env.ADMIN_PASSWORD || '').trim();
+  if (envPassword) {
+    if (verifyTimingSafeString(password, envPassword)) {
+      return res.json({
+        success: true,
+        token: issueAdminSessionToken(),
+        message: '관리자 인증에 성공했습니다.',
+      });
+    }
+    return res.status(401).json({
+      success: false,
+      message: '비밀번호가 올바르지 않습니다.',
+    });
+  }
+
+  const claimed = readClaimedAdminAuth();
+  if (!claimed) {
+    return res.status(403).json({
+      success: false,
+      needsSetup: true,
+      message: '최초 관리자 비밀번호를 먼저 설정해 주세요.',
+    });
+  }
+
+  if (verifyPasswordScrypt(password, claimed.salt, claimed.hash)) {
     return res.json({
       success: true,
-      token: 'naga-admin-session-' + Date.now(),
+      token: issueAdminSessionToken(),
       message: '관리자 인증에 성공했습니다.',
     });
   }
+
   return res.status(401).json({
     success: false,
-    message: '아이디 또는 비밀번호가 올바르지 않습니다.',
+    message: '비밀번호가 올바르지 않습니다.',
   });
 });
 
@@ -819,7 +1077,7 @@ app.get('/api/data', (req, res) => {
 });
 
 // 3. Update Site Data (+ Atomic GitHub Commit & Push of db.json, public/data/db.json, and src/defaultData.ts)
-app.post('/api/data', async (req, res) => {
+app.post('/api/data', requireAdminAuth, async (req, res) => {
   const newData = req.body;
   if (!newData || typeof newData !== 'object') {
     return res.status(400).json({ success: false, message: '유효하지 않은 데이터 형식입니다.' });
@@ -846,7 +1104,7 @@ app.post('/api/data', async (req, res) => {
 });
 
 // 4. Reset Site Data to Seed Defaults (+ Auto GitHub Commit & Push)
-app.post('/api/data/reset', async (req, res) => {
+app.post('/api/data/reset', requireAdminAuth, async (req, res) => {
   const success = writeDatabase(DEFAULT_NAGA_DATA);
   if (!success) {
     return res.status(500).json({ success: false, message: '데이터 초기화에 실패했습니다.' });
@@ -863,10 +1121,10 @@ app.post('/api/data/reset', async (req, res) => {
 
 // 5. Upload Image File (Base64) (+ Auto GitHub Commit & Push to public/uploads/)
 // Always returns permanent `/uploads/<filename>` path (never expiring ?token=... URLs)
-app.post('/api/upload', async (req, res) => {
+app.post('/api/upload', requireAdminAuth, async (req, res) => {
   try {
     const { imageBase64, filename } = req.body || {};
-    if (!imageBase64) {
+    if (!imageBase64 || typeof imageBase64 !== 'string') {
       return res.status(400).json({ success: false, message: '이미지 데이터가 없습니다.' });
     }
 
@@ -884,11 +1142,15 @@ app.post('/api/upload', async (req, res) => {
     else if (mimeType.includes('svg')) ext = '.svg';
     else if (mimeType.includes('gif')) ext = '.gif';
 
-    const safeBaseName = (filename || 'naga_asset')
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-      .replace(/\.[^/.]+$/, '');
+    const safeBaseName =
+      (typeof filename === 'string' ? filename : 'naga_asset')
+        .replace(/\.[^/.]+$/, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '_') || 'naga_asset';
     const finalFilename = `${Date.now()}_${safeBaseName}${ext}`;
-    const targetPath = path.join(UPLOADS_DIR, finalFilename);
+    const targetPath = path.resolve(UPLOADS_DIR, finalFilename);
+    if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
+      return res.status(400).json({ success: false, message: '잘못된 파일 이름입니다.' });
+    }
 
     const buffer = Buffer.from(base64Data, 'base64');
     fs.writeFileSync(targetPath, buffer);
@@ -938,7 +1200,7 @@ app.get('/api/github/status', (req, res) => {
   });
 });
 
-app.post('/api/github/push', async (req, res) => {
+app.post('/api/github/push', requireAdminAuth, async (req, res) => {
   const gh = getGitHubConfig();
   if (!gh.canWrite) {
     return res.status(400).json({

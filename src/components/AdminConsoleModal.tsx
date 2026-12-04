@@ -52,6 +52,9 @@ interface AdminConsoleModalProps {
   onClose: () => void;
   onLogout: () => void;
   initialData: NagaAppData;
+  adminToken?: string | null;
+  initialTab?: AdminTab | null;
+  initialEditActivityId?: string | null;
   onSaveData: (updatedData: NagaAppData) => Promise<SaveDataResult | boolean>;
 }
 
@@ -62,6 +65,9 @@ export function AdminConsoleModal({
   onClose,
   onLogout,
   initialData,
+  adminToken,
+  initialTab,
+  initialEditActivityId,
   onSaveData,
 }: AdminConsoleModalProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('activities');
@@ -77,10 +83,67 @@ export function AdminConsoleModal({
   const [isGitHubSettingsOpen, setIsGitHubSettingsOpen] = useState<boolean>(false);
   const [showGhToken, setShowGhToken] = useState<boolean>(false);
 
+  const onCloseRef = React.useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const getActivityBlocks = (act: Partial<ActivityItem>): RecoveryContentBlock[] => {
+    if (Array.isArray(act.blocks) && act.blocks.length > 0) {
+      return act.blocks;
+    }
+    const fallbackBlocks: RecoveryContentBlock[] = [];
+    const imgs = Array.isArray(act.images) ? act.images.filter(Boolean) : [];
+    const idPrefix = act.id || 'act';
+    if (imgs[0]) {
+      fallbackBlocks.push({
+        id: `${idPrefix}-block-img-0`,
+        type: 'image',
+        content: imgs[0],
+        caption: '',
+      });
+    }
+    if (act.description && act.description.trim()) {
+      fallbackBlocks.push({
+        id: `${idPrefix}-block-txt-0`,
+        type: 'text',
+        content: act.description,
+        caption: '',
+      });
+    }
+    for (let i = 1; i < imgs.length; i++) {
+      fallbackBlocks.push({
+        id: `${idPrefix}-block-img-${i}`,
+        type: 'image',
+        content: imgs[i],
+        caption: '',
+      });
+    }
+    return fallbackBlocks;
+  };
+
   React.useEffect(() => {
     if (!isOpen) return;
     setGhConfig(getGitHubDirectConfig());
     setGhConfigured(hasGitHubDirectConfig());
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+    if (initialEditActivityId) {
+      const target = initialData.activities.find((a) => a.id === initialEditActivityId);
+      if (target) {
+        setActiveTab('activities');
+        setActivityForm({
+          ...target,
+          images: [...(target.images || [])],
+          blocks: getActivityBlocks(target).map((b) => ({ ...b })),
+        });
+        setEditingActivityId(target.id);
+        setIsCreatingNewActivity(false);
+      }
+    }
+  }, [isOpen, initialTab, initialEditActivityId, initialData.activities]);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
 
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -96,7 +159,7 @@ export function AdminConsoleModal({
         (document.activeElement as HTMLElement).blur();
         return;
       }
-      onClose();
+      onCloseRef.current();
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -104,7 +167,7 @@ export function AdminConsoleModal({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, isGitHubSettingsOpen, onClose]);
+  }, [isOpen, isGitHubSettingsOpen]);
 
   // Sync with initialData when opened or updated
   React.useEffect(() => {
@@ -186,9 +249,13 @@ export function AdminConsoleModal({
 
       // 2. Otherwise try Cloud Run / Express backend `/api/upload`
       try {
+        const uploadHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (adminToken) {
+          uploadHeaders.Authorization = `Bearer ${adminToken}`;
+        }
         const res = await fetch('/api/upload', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: uploadHeaders,
           body: JSON.stringify({
             imageBase64: base64,
             filename: file.name,
@@ -196,6 +263,10 @@ export function AdminConsoleModal({
         });
         const contentType = res.headers.get('content-type') || '';
         const resData = contentType.includes('application/json') ? await res.json() : null;
+        if (res.status === 401) {
+          setSaveStatus(resData?.message || '관리자 세션이 만료되었습니다. 로그아웃 후 다시 로그인해 주세요.');
+          return;
+        }
         if (res.ok && resData?.url) {
           cacheUploadPreview(resData.url, base64);
           onUploaded(resData.url, file.name);
@@ -223,14 +294,20 @@ export function AdminConsoleModal({
   // Global Save, GitHub Push & Reset
   // --------------------------------------------------------------------------
   const buildFullActivityFromForm = (form: Partial<ActivityItem>): ActivityItem => {
+    const blocks = getActivityBlocks(form);
+    const blockImages = blocks
+      .filter((b) => b.type === 'image' && b.content.trim())
+      .map((b) => b.content.trim());
+    const blockTexts = blocks
+      .filter((b) => b.type === 'text' && b.content.trim())
+      .map((b) => b.content);
+
     const updatedImages =
-      form.images && form.images.length > 0
+      blockImages.length > 0
+        ? blockImages
+        : form.images && form.images.length > 0
         ? form.images
-        : [
-            '/images/activity_02_slide_1.jpg',
-            '/images/activity_02_slide_2.jpg',
-            '/images/activity_02_slide_3.jpg',
-          ];
+        : ['/images/activity_02_slide_1.jpg'];
 
     return {
       id: form.id || `act-${Date.now()}`,
@@ -241,10 +318,11 @@ export function AdminConsoleModal({
       elevation: form.elevation || '+500m',
       location: form.location || '서울 산악 코스',
       keyPoints: form.keyPoints || '',
-      gearRequired: form.gearRequired || '트레킹 기어, 물병',
-      recoveryProtocol: form.recoveryProtocol || '프로틴 쉐이크 지급',
-      description: form.description || '',
+      gearRequired: form.gearRequired || '',
+      recoveryProtocol: form.recoveryProtocol || '',
+      description: blockTexts.join('\n\n') || form.description || '',
       images: updatedImages,
+      blocks,
     };
   };
 
@@ -325,13 +403,23 @@ export function AdminConsoleModal({
     try {
       if (!hasGitHubDirectConfig()) {
         try {
-          const res = await fetch('/api/data/reset', { method: 'POST' });
+          const resetHeaders: Record<string, string> = {};
+          if (adminToken) {
+            resetHeaders.Authorization = `Bearer ${adminToken}`;
+          }
+          const res = await fetch('/api/data/reset', {
+            method: 'POST',
+            headers: resetHeaders,
+          });
           const contentType = res.headers.get('content-type') || '';
           const resData = contentType.includes('application/json') ? await res.json() : null;
+          if (res.status === 401) {
+            setSaveStatus(resData?.message || '관리자 세션이 만료되었습니다. 다시 로그인해 주세요.');
+            return;
+          }
           if (res.ok && resData?.data) {
             setData(resData.data);
-            await onSaveData(resData.data);
-            setSaveStatus('기본 데이터로 초기화되었습니다.');
+            setSaveStatus(resData.message || '기본 데이터로 초기화되었습니다.');
             return;
           }
         } catch {
@@ -357,33 +445,50 @@ export function AdminConsoleModal({
   };
 
   // --------------------------------------------------------------------------
-  // Activities Management Handlers
+  // Activities Management Handlers (Blog Format: Location · Elevation · Distance + Blocks)
   // --------------------------------------------------------------------------
   const handleStartCreateActivity = () => {
+    const newId = `act-${Date.now()}`;
+    const defaultImg = '/images/activity_02_slide_1.jpg';
+    const initialBlocks: RecoveryContentBlock[] = [
+      {
+        id: `${newId}-block-1`,
+        type: 'image',
+        content: defaultImg,
+        caption: '',
+      },
+      {
+        id: `${newId}-block-2`,
+        type: 'text',
+        content: '여기에 첫 번째 본문 문단을 작성하세요. 아래 버튼으로 사진과 글을 원하는 순서대로 자유롭게 추가하고 배치할 수 있습니다.',
+        caption: '',
+      },
+    ];
     setActivityForm({
-      id: `act-${Date.now()}`,
+      id: newId,
       code: '[UPCOMING]',
       date: `${new Date().getFullYear()}.${String(new Date().getMonth() + 1).padStart(2, '0')}`,
       title: 'NEW ALPINE ACTIVITY',
       distance: '10km',
       elevation: '+500m 누적고도',
       location: '서울 및 근교 산악 트레일',
-      keyPoints: '사전 훈련 및 리커버리 세션',
-      gearRequired: '트레킹 기어, 물병, 헤드랜턴',
-      recoveryProtocol: 'NAGA™ 전해질 음료 및 프로틴 쉐이크 지급',
-      description: '새로운 훈련 및 챌린지 세션입니다. 코스 상세 설명과 참여 지침을 입력하세요.',
-      images: [
-        '/images/activity_02_slide_1.jpg',
-        '/images/activity_02_slide_2.jpg',
-        '/images/activity_02_slide_3.jpg',
-      ],
+      keyPoints: '',
+      gearRequired: '',
+      recoveryProtocol: '',
+      description: initialBlocks[1].content,
+      images: [defaultImg],
+      blocks: initialBlocks,
     });
     setIsCreatingNewActivity(true);
     setEditingActivityId(null);
   };
 
   const handleStartEditActivity = (act: ActivityItem) => {
-    setActivityForm({ ...act, images: [...(act.images || [])] });
+    setActivityForm({
+      ...act,
+      images: [...(act.images || [])],
+      blocks: getActivityBlocks(act).map((b) => ({ ...b })),
+    });
     setEditingActivityId(act.id);
     setIsCreatingNewActivity(false);
   };
@@ -404,9 +509,56 @@ export function AdminConsoleModal({
     });
   };
 
+  const handleAddActivityBlock = (type: 'text' | 'image', initialContent?: string) => {
+    const currentBlocks = [...getActivityBlocks(activityForm)];
+    const actId = activityForm.id || 'act';
+    const newBlock: RecoveryContentBlock = {
+      id: `${actId}-block-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      type,
+      content:
+        initialContent !== undefined
+          ? initialContent
+          : type === 'image'
+          ? '/images/activity_02_slide_1.jpg'
+          : '',
+      caption: '',
+    };
+    updateActivityForm({ blocks: [...currentBlocks, newBlock] });
+  };
+
+  const handleUpdateActivityBlock = (
+    blockIdx: number,
+    updates: Partial<RecoveryContentBlock>
+  ) => {
+    const nextBlocks = [...getActivityBlocks(activityForm)];
+    if (!nextBlocks[blockIdx]) return;
+    nextBlocks[blockIdx] = { ...nextBlocks[blockIdx], ...updates };
+    updateActivityForm({ blocks: nextBlocks });
+  };
+
+  const handleMoveActivityBlock = (blockIdx: number, direction: 'up' | 'down') => {
+    const nextBlocks = [...getActivityBlocks(activityForm)];
+    const targetIdx = direction === 'up' ? blockIdx - 1 : blockIdx + 1;
+    if (targetIdx < 0 || targetIdx >= nextBlocks.length) return;
+    const temp = nextBlocks[blockIdx];
+    nextBlocks[blockIdx] = nextBlocks[targetIdx];
+    nextBlocks[targetIdx] = temp;
+    updateActivityForm({ blocks: nextBlocks });
+  };
+
+  const handleDeleteActivityBlock = (blockIdx: number) => {
+    const currentBlocks = getActivityBlocks(activityForm);
+    if (currentBlocks.length <= 1) {
+      setSaveStatus('본문에는 최소 1개 이상의 블록(사진 또는 글)이 있어야 합니다.');
+      return;
+    }
+    const nextBlocks = currentBlocks.filter((_, idx) => idx !== blockIdx);
+    updateActivityForm({ blocks: nextBlocks });
+  };
+
   const handleSaveActivityForm = () => {
     if (!activityForm.title?.trim()) {
-      alert('액티비티 제목을 입력해 주세요.');
+      setSaveStatus('액티비티 제목을 입력해 주세요.');
       return;
     }
 
@@ -427,7 +579,7 @@ export function AdminConsoleModal({
     setEditingActivityId(null);
     setIsCreatingNewActivity(false);
     setActivityForm({});
-    setSaveStatus('액티비티가 반영되었습니다. 상단의 [전체 저장] 버튼을 눌러 확정하세요.');
+    setSaveStatus('액티비티가 반영되었습니다. 상단의 [SAVE ALL] 버튼을 눌러 확정하세요.');
   };
 
   const handleDeleteActivity = (id: string, title: string) => {
@@ -436,7 +588,7 @@ export function AdminConsoleModal({
       ...prev,
       activities: prev.activities.filter((a) => a.id !== id),
     }));
-    setSaveStatus('액티비티가 삭제되었습니다. 상단의 [전체 저장] 버튼을 눌러 확정하세요.');
+    setSaveStatus('액티비티가 삭제되었습니다. 상단의 [SAVE ALL] 버튼을 눌러 확정하세요.');
   };
 
   const handleMoveActivity = (index: number, direction: 'up' | 'down') => {
@@ -1039,10 +1191,10 @@ export function AdminConsoleModal({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/20 pb-4">
               <div>
                 <h3 className="text-xl sm:text-2xl font-syne font-bold uppercase tracking-tight text-white">
-                  SESSION & TRAINING ACTIVITIES
+                  ACTIVITIES BLOG EDITOR
                 </h3>
                 <p className="text-xs font-mono text-white/50 tracking-wider mt-1">
-                  일정 순서(가까운 일정이 위로), 거리, 코스 상세 정보 및 코스 사진(자유롭게 추가·수정·순서변경·삭제 가능)을 관리합니다.
+                  각 액티비티의 [로케이션 · 누적고도 · 이동거리]와 클릭 시 스크롤하며 읽는 [본문(사진+글 자유 배치)]을 블로그 형식으로 관리합니다.
                 </p>
               </div>
               {!isCreatingNewActivity && !editingActivityId && (
@@ -1051,163 +1203,160 @@ export function AdminConsoleModal({
                   className="px-4 py-2.5 bg-white text-black font-mono text-xs font-bold tracking-[0.2em] uppercase hover:bg-white/90 transition-all flex items-center gap-2 border border-white self-start sm:self-auto whitespace-nowrap shrink-0"
                 >
                   <Plus size={15} />
-                  <span>새 액티비티 등록</span>
+                  <span>새 액티비티 글 작성</span>
                 </button>
               )}
             </div>
 
-            {/* CREATE / EDIT ACTIVITY FORM */}
-            {(isCreatingNewActivity || editingActivityId) && (
-              <div className="border border-white/40 bg-white/5 p-4 sm:p-6 space-y-5">
-                <div className="flex items-center justify-between border-b border-white/20 pb-3">
-                  <span className="text-xs font-mono font-bold tracking-[0.2em] text-white uppercase flex items-center gap-2">
-                    <Edit2 size={14} />
-                    {isCreatingNewActivity ? '새 액티비티 등록' : '액티비티 정보 수정'}
-                  </span>
-                  <button
-                    onClick={() => {
-                      setIsCreatingNewActivity(false);
-                      setEditingActivityId(null);
-                    }}
-                    className="text-xs font-mono text-white/60 hover:text-white uppercase tracking-wider"
-                  >
-                    [ 닫기 취소 ]
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-mono text-xs">
-                  <div>
-                    <label className="block text-white/60 mb-1">일정 형태</label>
-                    <select
-                      value={
-                        activityForm.code === '[ARCHIVE]' || activityForm.code === '[UPCOMING]'
-                          ? activityForm.code
-                          : activityForm.code || '[UPCOMING]'
-                      }
-                      onChange={(e) => updateActivityForm({ code: e.target.value })}
-                      className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white"
+            {/* CREATE / EDIT ACTIVITY BLOG FORM */}
+            {(isCreatingNewActivity || editingActivityId) && (() => {
+              const activityBlocks = getActivityBlocks(activityForm);
+              return (
+                <div className="border border-white/40 bg-black p-4 sm:p-6 space-y-6">
+                  <div className="flex items-center justify-between border-b border-white/20 pb-3.5 gap-3 flex-wrap">
+                    <span className="text-xs font-mono font-bold tracking-[0.2em] text-white uppercase flex items-center gap-2">
+                      <Edit2 size={14} />
+                      {isCreatingNewActivity ? '새 액티비티 블로그 글 작성' : '액티비티 블로그 글 수정'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCreatingNewActivity(false);
+                        setEditingActivityId(null);
+                      }}
+                      className="text-xs font-mono text-white/60 hover:text-white uppercase tracking-wider"
                     >
-                      <option value="[UPCOMING]">UPCOMING</option>
-                      <option value="[ARCHIVE]">ARCHIVE</option>
-                      {activityForm.code &&
-                        activityForm.code !== '[UPCOMING]' &&
-                        activityForm.code !== '[ARCHIVE]' && (
-                          <option value={activityForm.code}>{activityForm.code}</option>
-                        )}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-white/60 mb-1">일정 날짜</label>
-                    <input
-                      type="text"
-                      value={activityForm.date || ''}
-                      onChange={(e) => updateActivityForm({ date: e.target.value })}
-                      className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-white/60 mb-1">거리 (예: 12km)</label>
-                    <input
-                      type="text"
-                      value={activityForm.distance || ''}
-                      onChange={(e) => updateActivityForm({ distance: e.target.value })}
-                      className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-white/60 mb-1">누적 고도 (예: +780m 누적고도)</label>
-                    <input
-                      type="text"
-                      value={activityForm.elevation || ''}
-                      onChange={(e) => updateActivityForm({ elevation: e.target.value })}
-                      className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-4 font-mono text-xs">
-                  <div>
-                    <label className="block text-white/60 mb-1">액티비티 제목 (TITLE)</label>
-                    <input
-                      type="text"
-                      value={activityForm.title || ''}
-                      onChange={(e) => updateActivityForm({ title: e.target.value })}
-                      placeholder="2027 GANGWON TAEBAEK"
-                      className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white text-sm font-syne font-bold"
-                    />
+                      [ 닫기 취소 ]
+                    </button>
                   </div>
 
-                  <div>
-                    <label className="block text-white/60 mb-1">핵심 포인트 (KEY POINTS)</label>
-                    <input
-                      type="text"
-                      value={activityForm.keyPoints || ''}
-                      onChange={(e) => updateActivityForm({ keyPoints: e.target.value })}
-                      className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-white/60 mb-1">위치 및 코스 (LOCATION)</label>
-                    <input
-                      type="text"
-                      value={activityForm.location || ''}
-                      onChange={(e) => updateActivityForm({ location: e.target.value })}
-                      className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-white/60 mb-1">필요 기어 (GEAR REQUIRED)</label>
-                      <textarea
-                        rows={2}
-                        value={activityForm.gearRequired || ''}
-                        onChange={(e) => updateActivityForm({ gearRequired: e.target.value })}
-                        className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white resize-none"
-                      />
+                  {/* SECTION 1: HEADER & SPECS (제목 · 날짜 · 로케이션 · 누적고도 · 이동거리) */}
+                  <div className="border border-white/20 bg-white/[0.02] p-4 sm:p-5 space-y-4 font-mono text-xs">
+                    <div className="border-b border-white/15 pb-2">
+                      <span className="font-mono text-xs font-bold tracking-[0.18em] text-white uppercase">
+                        1. 기본 정보 및 코스 스펙 (로케이션 · 누적고도 · 이동거리)
+                      </span>
+                      <p className="text-[11px] font-mono text-white/45 mt-0.5">
+                        액티비티 목록 카드와 블로그 글 상단 헤더에 표시되는 핵심 정보입니다.
+                      </p>
                     </div>
-                    <div>
-                      <label className="block text-white/60 mb-1">리커버리 프로토콜 (RECOVERY)</label>
-                      <textarea
-                        rows={2}
-                        value={activityForm.recoveryProtocol || ''}
-                        onChange={(e) => updateActivityForm({ recoveryProtocol: e.target.value })}
-                        className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white resize-none"
-                      />
-                    </div>
-                  </div>
 
-                  <div>
-                    <label className="block text-white/60 mb-1">드릴 목적 및 상세 설명 (DESCRIPTION)</label>
-                    <textarea
-                      rows={3}
-                      value={activityForm.description || ''}
-                      onChange={(e) => updateActivityForm({ description: e.target.value })}
-                      className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white resize-none"
-                    />
-                  </div>
-
-                  {/* Dynamic Course Photos Uploader (Add, Reorder, Replace, Delete) */}
-                  <div className="space-y-3 pt-3 border-t border-white/20">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                       <div>
-                        <span className="block font-bold uppercase tracking-[0.15em] text-white">
-                          PHOTOS · 액티비티 사진 갤러리 ({(activityForm.images || []).length}장)
+                        <label className="block text-white/65 mb-1">일정 형태</label>
+                        <select
+                          value={
+                            activityForm.code === '[ARCHIVE]' || activityForm.code === '[UPCOMING]'
+                              ? activityForm.code
+                              : activityForm.code || '[UPCOMING]'
+                          }
+                          onChange={(e) => updateActivityForm({ code: e.target.value })}
+                          className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white"
+                        >
+                          <option value="[UPCOMING]">UPCOMING</option>
+                          <option value="[ARCHIVE]">ARCHIVE</option>
+                          {activityForm.code &&
+                            activityForm.code !== '[UPCOMING]' &&
+                            activityForm.code !== '[ARCHIVE]' && (
+                              <option value={activityForm.code}>{activityForm.code}</option>
+                            )}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-white/65 mb-1">일정 날짜 (DATE)</label>
+                        <input
+                          type="text"
+                          value={activityForm.date || ''}
+                          onChange={(e) => updateActivityForm({ date: e.target.value })}
+                          placeholder="예: JUL, 2027"
+                          className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-white font-bold mb-1">이동거리 (DISTANCE)</label>
+                        <input
+                          type="text"
+                          value={activityForm.distance || ''}
+                          onChange={(e) => updateActivityForm({ distance: e.target.value })}
+                          placeholder="예: 20km"
+                          className="w-full bg-black border border-white/35 focus:border-white p-2.5 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-white font-bold mb-1">누적고도 (ELEVATION)</label>
+                        <input
+                          type="text"
+                          value={activityForm.elevation || ''}
+                          onChange={(e) => updateActivityForm({ elevation: e.target.value })}
+                          placeholder="예: +2,000m 누적고도"
+                          className="w-full bg-black border border-white/35 focus:border-white p-2.5 text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-white font-bold mb-1">제목 (TITLE)</label>
+                      <input
+                        type="text"
+                        value={activityForm.title || ''}
+                        onChange={(e) => updateActivityForm({ title: e.target.value })}
+                        placeholder="예: 2027 SEOUL DO-BUK MAIN CHALLENGE"
+                        className="w-full bg-black border border-white/35 focus:border-white p-3 text-white text-sm sm:text-base font-syne font-bold"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-white font-bold mb-1">로케이션 (LOCATION)</label>
+                        <input
+                          type="text"
+                          value={activityForm.location || ''}
+                          onChange={(e) => updateActivityForm({ location: e.target.value })}
+                          placeholder="예: 도봉산 ~ 북한산 종주 트레일"
+                          className="w-full bg-black border border-white/35 focus:border-white p-2.5 text-white font-sans"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-white/65 mb-1">목록 한줄 요약 (KEY POINTS · 선택)</label>
+                        <input
+                          type="text"
+                          value={activityForm.keyPoints || ''}
+                          onChange={(e) => updateActivityForm({ keyPoints: e.target.value })}
+                          placeholder="예: 서울 최고봉 북한산과 도봉산 등반"
+                          className="w-full bg-black border border-white/30 focus:border-white p-2.5 text-white font-sans"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* SECTION 2: BLOG BODY BLOCKS (본문 — 사진과 글 자유 배치) */}
+                  <div className="border border-white/20 bg-white/[0.01] p-4 sm:p-5 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/15 pb-3">
+                      <div>
+                        <span className="font-mono text-xs font-bold tracking-[0.18em] text-white uppercase block">
+                          2. 본문 구성 (BODY · 사진과 글을 원하는 순서대로 배치)
                         </span>
-                        <span className="text-[11px] text-white/50 block mt-0.5">
-                          가로 4:3 비율 권장 · 원하는 만큼 사진을 추가하거나 순서를 바꾸고 수정·삭제할 수 있습니다.
-                        </span>
+                        <p className="text-[11px] font-mono text-white/45 mt-0.5">
+                          리커버리 블로그와 동일하게 위에서 아래로 스크롤되는 순서 그대로 사진 블록과 글 블록을 배치하세요.
+                        </p>
                       </div>
 
                       <div className="flex items-center gap-2 flex-wrap">
-                        {/* Upload new photo directly to activityForm.images */}
-                        <label className="px-3 py-2 bg-white text-black hover:bg-white/90 font-mono text-[11px] font-bold tracking-[0.15em] uppercase cursor-pointer transition-colors flex items-center gap-1.5 border border-white">
+                        <button
+                          type="button"
+                          onClick={() => handleAddActivityBlock('text')}
+                          className="px-3 py-2 bg-white text-black hover:bg-white/90 font-mono text-[11px] font-bold tracking-[0.12em] uppercase transition-colors flex items-center gap-1.5 border border-white"
+                        >
+                          <Plus size={13} />
+                          <span>+ 글(텍스트) 블록 추가</span>
+                        </button>
+
+                        <label className="px-3 py-2 bg-white/10 hover:bg-white hover:text-black text-white font-mono text-[11px] font-bold tracking-[0.12em] uppercase cursor-pointer transition-colors flex items-center gap-1.5 border border-white/40">
                           <Upload size={13} />
                           <span>
-                            {uploadingField === 'act-photo-add-new'
+                            {uploadingField === 'act-add-block-img'
                               ? '사진 업로드 중...'
-                              : '+ 사진 업로드로 추가'}
+                              : '+ 사진 업로드로 블록 추가'}
                           </span>
                           <input
                             type="file"
@@ -1216,172 +1365,232 @@ export function AdminConsoleModal({
                             onChange={(e) =>
                               handleFileUpload(
                                 e,
-                                (newUrl) => {
-                                  const nextImages = [...(activityForm.images || []), newUrl];
-                                  updateActivityForm({ images: nextImages });
-                                },
-                                'act-photo-add-new'
+                                (newUrl) => handleAddActivityBlock('image', newUrl),
+                                'act-add-block-img'
                               )
                             }
                           />
                         </label>
-
-                        {/* Add blank photo slot */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextImages = [
-                              ...(activityForm.images || []),
-                              '/images/activity_02_slide_1.jpg',
-                            ];
-                            updateActivityForm({ images: nextImages });
-                          }}
-                          className="px-3 py-2 border border-white/30 hover:border-white text-white/80 hover:text-white font-mono text-[11px] tracking-[0.15em] uppercase transition-colors flex items-center gap-1.5"
-                        >
-                          <Plus size={13} />
-                          <span>+ 사진 슬롯 추가</span>
-                        </button>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {(activityForm.images || []).map((currentImg, slotIdx) => {
-                        const totalPhotos = (activityForm.images || []).length;
-                        const fieldId = `act-photo-${slotIdx}`;
+                    {/* Sequential Blocks List */}
+                    <div className="space-y-4">
+                      {activityBlocks.map((block, blockIdx) => {
+                        const blockFieldKey = `act-block-${blockIdx}`;
                         return (
-                          <div key={slotIdx} className="border border-white/20 bg-black p-3 space-y-2.5">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[10px] font-bold text-white/80 tracking-[0.15em]">
-                                PHOTO #{String(slotIdx + 1).padStart(2, '0')} / {String(totalPhotos).padStart(2, '0')}
-                              </span>
-                              <div className="flex items-center gap-1">
+                          <div
+                            key={block.id || blockIdx}
+                            className="border border-white/25 bg-black p-3.5 sm:p-4 space-y-3"
+                          >
+                            {/* Block Top Bar */}
+                            <div className="flex items-center justify-between gap-2 flex-wrap border-b border-white/10 pb-2.5">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-[11px] font-bold text-white/80 tracking-[0.15em] tabular-nums">
+                                  #{String(blockIdx + 1).padStart(2, '0')}
+                                </span>
+                                <span
+                                  className={`font-mono text-[10px] px-2 py-0.5 border uppercase tracking-wider ${
+                                    block.type === 'image'
+                                      ? 'border-white/50 bg-white/10 text-white font-bold'
+                                      : 'border-white/30 bg-white/[0.03] text-white/80'
+                                  }`}
+                                >
+                                  {block.type === 'image' ? '사진 (PHOTO)' : '글 (TEXT)'}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 font-mono text-[11px] flex-wrap">
                                 <button
                                   type="button"
-                                  disabled={slotIdx === 0}
-                                  onClick={() => {
-                                    const nextImages = [...(activityForm.images || [])];
-                                    const temp = nextImages[slotIdx - 1];
-                                    nextImages[slotIdx - 1] = nextImages[slotIdx];
-                                    nextImages[slotIdx] = temp;
-                                    updateActivityForm({ images: nextImages });
-                                  }}
-                                  title="앞 순서로 이동"
-                                  className="p-1 border border-white/20 hover:border-white disabled:opacity-30 text-white transition-colors"
+                                  onClick={() => handleMoveActivityBlock(blockIdx, 'up')}
+                                  disabled={blockIdx === 0}
+                                  title="위 순서로 이동"
+                                  className="p-1 border border-white/25 hover:border-white disabled:opacity-30 text-white transition-colors"
                                 >
-                                  <ArrowUp size={12} />
+                                  <ArrowUp size={13} />
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={slotIdx === totalPhotos - 1}
-                                  onClick={() => {
-                                    const nextImages = [...(activityForm.images || [])];
-                                    const temp = nextImages[slotIdx + 1];
-                                    nextImages[slotIdx + 1] = nextImages[slotIdx];
-                                    nextImages[slotIdx] = temp;
-                                    updateActivityForm({ images: nextImages });
-                                  }}
-                                  title="뒤 순서로 이동"
-                                  className="p-1 border border-white/20 hover:border-white disabled:opacity-30 text-white transition-colors"
+                                  onClick={() => handleMoveActivityBlock(blockIdx, 'down')}
+                                  disabled={blockIdx === activityBlocks.length - 1}
+                                  title="아래 순서로 이동"
+                                  className="p-1 border border-white/25 hover:border-white disabled:opacity-30 text-white transition-colors"
                                 >
-                                  <ArrowDown size={12} />
+                                  <ArrowDown size={13} />
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    const currentList = activityForm.images || [];
-                                    if (currentList.length <= 1) {
-                                      alert('최소 1장의 사진은 유지되어야 합니다.');
-                                      return;
-                                    }
-                                    const nextImages = currentList.filter((_, i) => i !== slotIdx);
-                                    updateActivityForm({ images: nextImages });
-                                  }}
-                                  title="이 사진 삭제"
+                                  onClick={() => handleDeleteActivityBlock(blockIdx)}
+                                  title="이 블록 삭제"
                                   className="p-1 border border-red-500/40 text-red-400 hover:bg-red-950/60 transition-colors"
                                 >
-                                  <Trash2 size={12} />
+                                  <Trash2 size={13} />
                                 </button>
                               </div>
                             </div>
 
-                            <div className="relative aspect-[4/3] bg-neutral-900 border border-white/20 overflow-hidden">
-                              {currentImg ? (
-                                <img
-                                  src={resolveAssetUrl(currentImg)}
-                                  alt={`Slide ${slotIdx + 1}`}
-                                  className="w-full h-full object-cover"
+                            {/* Block Content Editor */}
+                            {block.type === 'text' ? (
+                              <div>
+                                <textarea
+                                  rows={4}
+                                  value={block.content}
+                                  onChange={(e) =>
+                                    handleUpdateActivityBlock(blockIdx, {
+                                      content: e.target.value,
+                                    })
+                                  }
+                                  placeholder="여기에 본문 글을 작성하세요. 엔터(줄바꿈)가 블로그 본문에 그대로 반영됩니다."
+                                  className="w-full bg-neutral-950 border border-white/30 focus:border-white p-3 text-white text-xs sm:text-sm font-sans resize-y leading-relaxed"
                                 />
-                              ) : (
-                                <div className="w-full h-full flex items-center justify-center text-white/30 text-xs">
-                                  사진 없음
+                              </div>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start font-mono text-xs">
+                                <div className="sm:col-span-5">
+                                  <div className="relative aspect-[4/3] bg-neutral-900 border border-white/20 overflow-hidden">
+                                    {block.content ? (
+                                      <img
+                                        src={resolveAssetUrl(block.content)}
+                                        alt={`본문 사진 #${blockIdx + 1}`}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <div className="w-full h-full flex items-center justify-center text-white/30">
+                                        사진 없음
+                                      </div>
+                                    )}
+                                  </div>
                                 </div>
-                              )}
-                            </div>
 
-                            <label className="block w-full py-2 px-2.5 bg-white/10 hover:bg-white hover:text-black border border-white/30 text-center font-mono text-[11px] uppercase cursor-pointer transition-colors">
-                              <span>
-                                {uploadingField === fieldId ? '업로드 중...' : '내 기기에서 사진 변경'}
-                              </span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                className="sr-only"
-                                onChange={(e) =>
-                                  handleFileUpload(
-                                    e,
-                                    (newUrl) => {
-                                      const nextImages = [...(activityForm.images || [])];
-                                      nextImages[slotIdx] = newUrl;
-                                      updateActivityForm({ images: nextImages });
-                                    },
-                                    fieldId
-                                  )
-                                }
-                              />
-                            </label>
+                                <div className="sm:col-span-7 space-y-2.5">
+                                  <label className="block w-full py-2.5 px-3 bg-white/10 hover:bg-white hover:text-black border border-white/30 text-center font-mono text-xs uppercase cursor-pointer transition-colors">
+                                    <span>
+                                      {uploadingField === blockFieldKey
+                                        ? '업로드 중...'
+                                        : '내 기기에서 이 사진 변경'}
+                                    </span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="sr-only"
+                                      onChange={(e) =>
+                                        handleFileUpload(
+                                          e,
+                                          (newUrl) =>
+                                            handleUpdateActivityBlock(blockIdx, {
+                                              content: newUrl,
+                                            }),
+                                          blockFieldKey
+                                        )
+                                      }
+                                    />
+                                  </label>
 
-                            <input
-                              type="text"
-                              value={currentImg}
-                              onChange={(e) => {
-                                const nextImages = [...(activityForm.images || [])];
-                                nextImages[slotIdx] = e.target.value;
-                                updateActivityForm({ images: nextImages });
-                              }}
-                              placeholder="/uploads/photo.jpg or URL"
-                              className="w-full bg-black border border-white/20 p-1.5 text-[10px] text-white/70"
-                            />
+                                  <div>
+                                    <label className="block text-[10px] text-white/45 mb-1">
+                                      사진 설명 캡션 (선택사항 · 사진 아래 작은 글씨로 표시)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={block.caption || ''}
+                                      onChange={(e) =>
+                                        handleUpdateActivityBlock(blockIdx, {
+                                          caption: e.target.value,
+                                        })
+                                      }
+                                      placeholder="예: 백운대 정상 능선 구간"
+                                      className="w-full bg-black border border-white/25 focus:border-white p-2 text-xs text-white font-sans"
+                                    />
+                                  </div>
+
+                                  <div>
+                                    <label className="block text-[10px] text-white/40 mb-1">
+                                      이미지 경로 직접 입력 (선택)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={block.content}
+                                      onChange={(e) =>
+                                        handleUpdateActivityBlock(blockIdx, {
+                                          content: e.target.value,
+                                        })
+                                      }
+                                      placeholder="/uploads/photo.jpg"
+                                      className="w-full bg-black border border-white/20 p-1.5 text-[10px] text-white/60"
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         );
                       })}
                     </div>
+
+                    {/* Bottom Quick Add Block Bar */}
+                    <div className="pt-2 flex items-center justify-center sm:justify-start gap-2.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => handleAddActivityBlock('text')}
+                        className="px-4 py-2.5 bg-white text-black hover:bg-white/90 font-mono text-xs font-bold tracking-[0.14em] uppercase transition-colors flex items-center gap-1.5 border border-white"
+                      >
+                        <Plus size={14} />
+                        <span>+ 본문 하단에 글(텍스트) 추가</span>
+                      </button>
+
+                      <label className="px-4 py-2.5 bg-white/10 hover:bg-white hover:text-black text-white font-mono text-xs font-bold tracking-[0.14em] uppercase cursor-pointer transition-colors flex items-center gap-1.5 border border-white/40">
+                        <Upload size={14} />
+                        <span>
+                          {uploadingField === 'act-add-block-img-bottom'
+                            ? '사진 업로드 중...'
+                            : '+ 본문 하단에 사진 업로드 추가'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="sr-only"
+                          onChange={(e) =>
+                            handleFileUpload(
+                              e,
+                              (newUrl) => handleAddActivityBlock('image', newUrl),
+                              'act-add-block-img-bottom'
+                            )
+                          }
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 pt-3 border-t border-white/20">
+                    <button
+                      type="button"
+                      onClick={handleSaveActivityForm}
+                      className="px-5 py-2.5 bg-white text-black font-mono text-xs font-bold tracking-[0.2em] uppercase hover:bg-white/90 transition-all flex items-center gap-2 border border-white"
+                    >
+                      <Check size={14} />
+                      <span>{isCreatingNewActivity ? '새 액티비티 추가' : '수정 완료'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCreatingNewActivity(false);
+                        setEditingActivityId(null);
+                      }}
+                      className="px-4 py-2.5 border border-white/20 text-white/70 hover:text-white font-mono text-xs uppercase transition-colors"
+                    >
+                      취소
+                    </button>
                   </div>
                 </div>
-
-                <div className="flex items-center gap-3 pt-3 border-t border-white/20">
-                  <button
-                    onClick={handleSaveActivityForm}
-                    className="px-5 py-2.5 bg-white text-black font-mono text-xs font-bold tracking-[0.2em] uppercase hover:bg-white/90 transition-all flex items-center gap-2 border border-white"
-                  >
-                    <Check size={14} />
-                    <span>{isCreatingNewActivity ? '새 액티비티 추가' : '수정 완료'}</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setIsCreatingNewActivity(false);
-                      setEditingActivityId(null);
-                    }}
-                    className="px-4 py-2.5 border border-white/20 text-white/70 hover:text-white font-mono text-xs uppercase transition-colors"
-                  >
-                    취소
-                  </button>
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* ACTIVITIES LIST */}
             <div className="space-y-3">
-              {data.activities.map((act, index) => (
+              {data.activities.map((act, index) => {
+                const actBlockCount = getActivityBlocks(act).length;
+                return (
                 <div
                   key={act.id}
                   className="border border-white/20 hover:border-white/50 bg-black p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all"
@@ -1402,7 +1611,10 @@ export function AdminConsoleModal({
                       {act.title}
                     </h4>
 
-                    <p className="text-xs font-mono text-white/70 line-clamp-1">{act.keyPoints}</p>
+                    <p className="text-xs font-mono text-white/70 line-clamp-1">
+                      {act.location}
+                      {act.keyPoints ? ` · ${act.keyPoints}` : ''}
+                    </p>
 
                     <div className="flex items-center gap-2 flex-wrap pt-1">
                       {(act.images || []).map((img, i) => (
@@ -1413,8 +1625,8 @@ export function AdminConsoleModal({
                           <img src={resolveAssetUrl(img)} alt={`Preview ${i + 1}`} className="w-full h-full object-cover" />
                         </div>
                       ))}
-                      <span className="text-[10px] font-mono text-white/40">
-                        {act.images?.length || 0}장 등록됨
+                      <span className="text-[10px] font-mono text-white/45">
+                        본문 블록 {actBlockCount}개 · 사진 {act.images?.length || 0}장
                       </span>
                     </div>
                   </div>
@@ -1452,7 +1664,8 @@ export function AdminConsoleModal({
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
