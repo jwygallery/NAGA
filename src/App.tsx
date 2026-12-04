@@ -106,7 +106,7 @@ function SubViewFooter({ isAdminLoggedIn, onAdminClick }: SubViewFooterProps) {
     <footer className="mt-auto pt-10 sm:pt-12">
       <div className="pt-6 border-t border-white/20 text-xs font-mono tracking-[0.14em] sm:tracking-[0.18em] text-white/50 flex flex-col sm:flex-row justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span>ORGANIZER: JWY | SEOUL, KOREA</span>
+          <span>SEOUL, KOREA</span>
           <button
             type="button"
             onClick={onAdminClick}
@@ -687,7 +687,7 @@ export default function App() {
               ========================================================================
               MAIN FOOTER (배너 직하단 배치: 모바일에서 4:3 히어로 배너와 한 화면에 노출)
               Left: "NAGA™" & "National Alpine Guard Association."
-              Right: ORGANIZER, INSTAGRAM, SEOUL, KOREA, etc.
+              Right: INSTAGRAM, SEOUL, KOREA, etc.
               ========================================================================
             */}
             <footer
@@ -708,7 +708,6 @@ export default function App() {
                 {/* Right Side: Informational Column Right-Aligned */}
                 <div className="font-mono text-[11px] sm:text-sm tracking-[0.14em] sm:tracking-[0.16em] text-white/80 uppercase pt-3 lg:pt-2 border-t border-white/10 lg:border-t-0 w-full lg:w-auto text-left lg:text-right lg:ml-auto">
                   <div className="space-y-1.5 sm:space-y-2.5">
-                    <div>ORGANIZER: JWY</div>
                     <div className="break-words">
                       INSTAGRAM:{' '}
                       <a
