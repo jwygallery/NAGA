@@ -20,24 +20,12 @@ export function normalizeImageUrl(url: string | undefined | null): string {
 
 export const DEFAULT_JOIN_NOTICES: JoinNoticeItem[] = [
   {
-    "id": "join-from-act-03-1794631687976",
-    "isActive": false,
-    "tag": "OPEN RECRUITMENT · NOV, 23, 2026",
-    "title": "TRAINING DRILL 01: BUK-HAN-SAN",
-    "sub": "야간 산행 연습 (15km · +1,280m 누적고도)",
-    "description": "야간 산행 연습 및 시야가 제한된 어두운 야간 암릉 지형에서의 안전한 보행과 장비 적응 훈련.",
-    "coursePhoto": "/images/activity_03_slide_1.jpg",
-    "photoArchiveTag": "COURSE ARCHIVE",
-    "photoTrailTag": "TRAINING DRILL 01: BUK-HAN-SAN · 15km",
-    "targetSession": "TRAINING DRILL 01: BUK-HAN-SAN [ARCHIVE] - 야간 산행 연습"
-  },
-  {
-    "id": "join-from-act-04-1794738553961",
+    "id": "join-from-act-04-1796397124729",
     "isActive": true,
     "tag": "OPEN RECRUITMENT · JUL, 2027",
     "title": "2027 SEOUL DO-BUK MAIN CHALLENGE",
     "sub": "서울 최고봉 북한산과 도봉산 등반 (20km · +2,000m 누적고도)",
-    "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
+    "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. \n원래는 불수사도북이 풀코스이긴 함.",
     "coursePhoto": "/images/activity_04_slide_1.jpg",
     "photoArchiveTag": "COURSE ARCHIVE",
     "photoTrailTag": "2027 SEOUL DO-BUK MAIN CHALLENGE · 20km",
@@ -108,10 +96,23 @@ export const DEFAULT_NAGA_DATA: NagaAppData = {
     "keyPoints": "서울 최고봉 북한산과 도봉산 등반",
     "gearRequired": "트레킹 기어, 물병, 헤드랜턴 (필수), 비상 보온 의류",
     "recoveryProtocol": "운동 중 전해질 음료 & 운동 후 수제 그릭요거트 제공",
-    "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
+    "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. \n원래는 불수사도북이 풀코스이긴 함.",
     "images": [
-      "/images/activity_04_slide_1.jpg",
-      "/images/activity_04_slide_3.jpg"
+      "/images/activity_04_slide_1.jpg"
+    ],
+    "blocks": [
+      {
+        "id": "act-04-block-img-0",
+        "type": "image",
+        "content": "/images/activity_04_slide_1.jpg",
+        "caption": ""
+      },
+      {
+        "id": "act-04-block-txt-0",
+        "type": "text",
+        "content": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. \n원래는 불수사도북이 풀코스이긴 함.",
+        "caption": ""
+      }
     ]
   },
   {
@@ -127,8 +128,21 @@ export const DEFAULT_NAGA_DATA: NagaAppData = {
     "recoveryProtocol": "운동 후 프로틴 쉐이크 지급",
     "description": "2026년 11월 23일, 야간 산행 연습 및 시야가 제한된 어두운 야간 암릉 지형에서의 안전한 보행과 장비 적응 훈련",
     "images": [
-      "/images/activity_03_slide_1.jpg",
-      "/images/activity_03_slide_2.jpg"
+      "/images/activity_03_slide_1.jpg"
+    ],
+    "blocks": [
+      {
+        "id": "act-03-block-img-0",
+        "type": "image",
+        "content": "/images/activity_03_slide_1.jpg",
+        "caption": ""
+      },
+      {
+        "id": "act-03-block-txt-0",
+        "type": "text",
+        "content": "2026년 11월 23일, 야간 산행 연습 및 시야가 제한된 어두운 야간 암릉 지형에서의 안전한 보행과 장비 적응 훈련",
+        "caption": ""
+      }
     ]
   }
 ],
@@ -136,10 +150,6 @@ export const DEFAULT_NAGA_DATA: NagaAppData = {
   {
     "id": "slide-01",
     "image": "/images/hero_slide_01.jpg"
-  },
-  {
-    "id": "slide-03",
-    "image": "/images/hero_slide_03.jpg"
   },
   {
     "id": "slide-02",
