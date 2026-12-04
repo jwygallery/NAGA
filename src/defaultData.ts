@@ -105,7 +105,7 @@ export const DEFAULT_NAGA_DATA: NagaAppData = {
         "id": "act-04-block-img-0",
         "type": "image",
         "content": "/images/activity_04_slide_1.jpg",
-        "caption": ""
+        "caption": "불수사도북 코스"
       },
       {
         "id": "act-04-block-txt-0",
