@@ -32,6 +32,7 @@ import {
   compressImageFile,
   uploadImageViaGitHubDirect,
   resolveAssetUrl,
+  resolveApiUrl,
   getGitHubDirectConfig,
   saveGitHubDirectConfig,
   clearGitHubDirectConfig,
@@ -233,8 +234,10 @@ export function AdminConsoleModal({
     try {
       const base64 = await compressImageFile(file, 1600, 0.82);
 
-      // 1. If local GitHub Direct Token is configured, upload directly to GitHub Contents API
-      if (hasGitHubDirectConfig()) {
+      const isServerSession = Boolean(adminToken && adminToken !== 'github-direct-verified');
+
+      // 1. If logged in via static GitHub Direct Token only, upload directly to GitHub Contents API
+      if (hasGitHubDirectConfig() && !isServerSession) {
         const ghRes = await uploadImageViaGitHubDirect(base64, file.name);
         if (ghRes.ok && ghRes.url) {
           onUploaded(ghRes.url, file.name);
@@ -245,13 +248,13 @@ export function AdminConsoleModal({
         return;
       }
 
-      // 2. Otherwise try Cloud Run / Express backend `/api/upload`
+      // 2. Otherwise use Cloud Run / Express backend `/api/upload`
       try {
         const uploadHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
         if (adminToken) {
           uploadHeaders.Authorization = `Bearer ${adminToken}`;
         }
-        const res = await fetch('/api/upload', {
+        const res = await fetch(resolveApiUrl('/api/upload'), {
           method: 'POST',
           headers: uploadHeaders,
           body: JSON.stringify({
@@ -271,8 +274,15 @@ export function AdminConsoleModal({
           setSaveStatus('사진이 업로드되었습니다. 상단의 [SAVE ALL]을 눌러 반영하세요.');
           return;
         }
+        if (isServerSession) {
+          setSaveStatus(resData?.message || '사진 업로드 중 서버 오류가 발생했습니다.');
+          return;
+        }
       } catch {
-        // Backend unreachable (e.g. github.io static hosting)
+        if (isServerSession) {
+          setSaveStatus('백엔드 서버에 연결할 수 없어 사진을 업로드하지 못했습니다.');
+          return;
+        }
       }
 
       // 3. Serverless (github.io) fallback when no backend & no token configured yet
@@ -397,13 +407,14 @@ export function AdminConsoleModal({
     }
     setIsSaving(true);
     try {
-      if (!hasGitHubDirectConfig()) {
+      const isServerSession = Boolean(adminToken && adminToken !== 'github-direct-verified');
+      if (!hasGitHubDirectConfig() || isServerSession) {
         try {
           const resetHeaders: Record<string, string> = {};
           if (adminToken) {
             resetHeaders.Authorization = `Bearer ${adminToken}`;
           }
-          const res = await fetch('/api/data/reset', {
+          const res = await fetch(resolveApiUrl('/api/data/reset'), {
             method: 'POST',
             headers: resetHeaders,
           });

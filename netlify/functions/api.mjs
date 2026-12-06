@@ -5,19 +5,68 @@
 import crypto from 'crypto';
 
 const NETLIFY_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+const NETLIFY_FALLBACK_RANDOM_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getNetlifySessionSecret() {
-  return (
-    (process.env.SESSION_SECRET || '').trim() ||
-    (process.env.ADMIN_PASSWORD || '').trim() ||
-    crypto.randomBytes(32).toString('hex')
-  );
+  const explicit = (process.env.SESSION_SECRET || '').trim();
+  if (explicit) return explicit;
+  const otpSecret = (process.env.ADMIN_OTP_SECRET || '').trim();
+  if (otpSecret) {
+    return crypto.createHash('sha256').update(`naga-netlify-session:${otpSecret}`, 'utf8').digest('hex');
+  }
+  return NETLIFY_FALLBACK_RANDOM_SECRET;
 }
 
-function verifyTimingSafe(input, expected) {
-  const a = crypto.createHash('sha256').update(String(input), 'utf8').digest();
-  const b = crypto.createHash('sha256').update(String(expected), 'utf8').digest();
-  return crypto.timingSafeEqual(a, b);
+function base32Decode(input) {
+  const cleaned = String(input || '').toUpperCase().replace(/[\s=-]+/g, '');
+  if (!cleaned || !/^[A-Z2-7]+$/.test(cleaned)) return null;
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (let i = 0; i < cleaned.length; i++) {
+    const idx = BASE32_ALPHABET.indexOf(cleaned[i]);
+    if (idx === -1) return null;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return bytes.length >= 10 ? Buffer.from(bytes) : null;
+}
+
+function generateTotpForCounter(secretBuf, counter) {
+  const counterBuf = Buffer.alloc(8);
+  counterBuf.writeUInt32BE(Math.floor(counter / 0x100000000), 0);
+  counterBuf.writeUInt32BE(counter >>> 0, 4);
+  const hmac = crypto.createHmac('sha1', secretBuf).update(counterBuf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const binary =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(binary % 1_000_000).padStart(6, '0');
+}
+
+function verifyTotp(secretBase32, rawCode) {
+  const cleaned = String(rawCode || '').replace(/[\s-]+/g, '');
+  if (!/^\d{6}$/.test(cleaned)) return false;
+  const secretBuf = base32Decode(secretBase32);
+  if (!secretBuf) return false;
+  const nowStep = Math.floor(Date.now() / 1000 / 30);
+  const codeBuf = Buffer.from(cleaned, 'utf8');
+  let valid = false;
+  for (let delta = -1; delta <= 1; delta++) {
+    const expected = generateTotpForCounter(secretBuf, nowStep + delta);
+    if (crypto.timingSafeEqual(codeBuf, Buffer.from(expected, 'utf8'))) {
+      valid = true;
+    }
+  }
+  return valid;
 }
 
 function issueNetlifyToken() {
@@ -689,35 +738,37 @@ export const handler = async (event) => {
     }
   }
 
-  // 1. Admin Auth Status & Password-Only Login (uses ADMIN_PASSWORD env var)
+  // 1. Admin Auth Status & Google OTP (TOTP) Login (uses ADMIN_OTP_SECRET env var)
   if (route === '/auth/status' && method === 'GET') {
-    const configuredViaEnv = Boolean((process.env.ADMIN_PASSWORD || '').trim());
+    const rawSecret = (process.env.ADMIN_OTP_SECRET || '').trim();
+    const configuredViaEnv = Boolean(rawSecret && base32Decode(rawSecret));
     return jsonResponse(200, {
       success: true,
+      authType: 'totp',
       needsSetup: false,
       configuredViaEnv,
     });
   }
 
   if (route === '/auth/login' && method === 'POST') {
-    const { password } = body;
-    const expectedPassword = (process.env.ADMIN_PASSWORD || '').trim();
-    if (!expectedPassword) {
+    const { code } = body;
+    const otpSecret = (process.env.ADMIN_OTP_SECRET || '').trim();
+    if (!otpSecret || !base32Decode(otpSecret)) {
       return jsonResponse(503, {
         success: false,
-        message: '서버 환경변수에 ADMIN_PASSWORD가 설정되어 있지 않습니다.',
+        message: '서버 환경변수에 ADMIN_OTP_SECRET(Base32 키)이 설정되어 있지 않습니다.',
       });
     }
-    if (typeof password === 'string' && password && verifyTimingSafe(password, expectedPassword)) {
+    if (typeof code === 'string' && verifyTotp(otpSecret, code)) {
       return jsonResponse(200, {
         success: true,
         token: issueNetlifyToken(),
-        message: '관리자 인증에 성공했습니다.',
+        message: '구글 OTP 인증에 성공했습니다.',
       });
     }
     return jsonResponse(401, {
       success: false,
-      message: '비밀번호가 올바르지 않습니다.',
+      message: 'OTP 코드가 올바르지 않습니다. 구글 OTP 앱의 현재 6자리 숫자를 확인해 주세요.',
     });
   }
 

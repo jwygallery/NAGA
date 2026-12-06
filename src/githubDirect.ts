@@ -39,6 +39,28 @@ export function cacheUploadPreview(path: string, dataUrl: string): void {
   }
 }
 
+export function getApiBaseUrl(): string {
+  const raw = (import.meta.env?.VITE_API_BASE_URL || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return '';
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin}${cleanPath}`;
+  } catch {
+    return '';
+  }
+}
+
+export function resolveApiUrl(apiPath: string): string {
+  const normalizedPath = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
+  const base = getApiBaseUrl();
+  if (!base) return normalizedPath;
+  return `${base}${normalizedPath}`;
+}
+
 /**
  * Resolves `/images/*` and `/uploads/*` URLs so they work both on root hosts (Cloud Run / localhost)
  * and subpath deployments on GitHub Pages (`*.github.io/<repo>/`) using `import.meta.env.BASE_URL`.
@@ -60,6 +82,16 @@ export function resolveAssetUrl(url: string | undefined | null): string {
   }
 
   const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+
+  // When a Cloud Run backend URL is configured on static hosting, load /uploads/* directly
+  // from the backend so newly uploaded photos appear immediately without waiting for Pages rebuilds.
+  if (normalizedPath.startsWith('/uploads/')) {
+    const apiBase = getApiBaseUrl();
+    if (apiBase) {
+      return `${apiBase}${normalizedPath}`;
+    }
+  }
+
   const rawBase = (import.meta.env?.BASE_URL || '/').trim();
   const base = rawBase.replace(/\/+$/, '');
 

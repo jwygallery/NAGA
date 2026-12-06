@@ -7,6 +7,7 @@ import { AdminLoginModal } from './components/AdminLoginModal';
 import { AdminConsoleModal, SaveDataResult } from './components/AdminConsoleModal';
 import {
   resolveAssetUrl,
+  resolveApiUrl,
   hasGitHubDirectConfig,
   commitDataViaGitHubDirect,
   fetchLatestDbFromGitHubDirect,
@@ -148,7 +149,7 @@ export default function App() {
     let isMounted = true;
     const loadRemoteData = async () => {
       try {
-        const res = await fetch(`/api/data?t=${Date.now()}`, { cache: 'no-store' });
+        const res = await fetch(resolveApiUrl(`/api/data?t=${Date.now()}`), { cache: 'no-store' });
         const contentType = res.headers.get('content-type') || '';
         if (res.ok && contentType.includes('application/json')) {
           const resData = await res.json();
@@ -327,8 +328,10 @@ export default function App() {
       localStorage.setItem('naga_app_data_cache', JSON.stringify(normalized));
     } catch {}
 
-    // 1. If local GitHub Direct API is configured, perform 3-way atomic commit directly from browser
-    if (hasGitHubDirectConfig()) {
+    const isServerSession = Boolean(adminToken && adminToken !== 'github-direct-verified');
+
+    // 1. If logged in via static GitHub Direct Token only, commit directly from browser
+    if (hasGitHubDirectConfig() && !isServerSession) {
       const ghRes = await commitDataViaGitHubDirect(normalized);
       return {
         success: ghRes.ok,
@@ -339,13 +342,13 @@ export default function App() {
       };
     }
 
-    // 2. Otherwise try Cloud Run / Express backend `/api/data`
+    // 2. Otherwise use Cloud Run / Express backend `/api/data`
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (adminToken) {
         headers.Authorization = `Bearer ${adminToken}`;
       }
-      const res = await fetch('/api/data', {
+      const res = await fetch(resolveApiUrl('/api/data'), {
         method: 'POST',
         headers,
         body: JSON.stringify(normalized),
@@ -371,8 +374,25 @@ export default function App() {
           message: resData.message,
         };
       }
+      if (resData?.message) {
+        return {
+          success: false,
+          githubSynced: false,
+          githubConfigured: false,
+          message: resData.message,
+        };
+      }
     } catch (err) {
       console.error('Server save error:', err);
+    }
+
+    if (isServerSession) {
+      return {
+        success: false,
+        githubSynced: false,
+        githubConfigured: false,
+        message: '백엔드 서버에 저장할 수 없습니다. 서버 상태를 확인한 뒤 다시 시도해 주세요.',
+      };
     }
 
     // 3. Static hosting (github.io) without Token configured yet

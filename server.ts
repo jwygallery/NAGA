@@ -5,6 +5,7 @@ import http from 'http';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import QRCode from 'qrcode';
 import { DEFAULT_NAGA_DATA, normalizeNagaData } from './src/defaultData.js';
 import type { NagaAppData } from './src/types.js';
 
@@ -30,43 +31,173 @@ const SESSION_SECRET =
   (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const TOTP_STEP_SECONDS = 30;
+const TOTP_WINDOW = 1;
+const OTP_ISSUER = 'NAGA Admin';
+const OTP_ACCOUNT = 'admin';
+const SETUP_TTL_MS = 10 * 60 * 1000;
+const AUTH_RATE_LIMIT_MAX = 5;
+const AUTH_RATE_LIMIT_WINDOW_MS = 60 * 1000;
+
 interface ClaimedAdminAuth {
-  salt: string;
-  hash: string;
+  otpSecret: string;
   claimedAt: string;
 }
 
-function hashPasswordScrypt(password: string, saltHex?: string): { salt: string; hash: string } {
-  const salt = saltHex || crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64);
-  return { salt, hash: derived.toString('hex') };
+const pendingOtpSetups = new Map<string, { secret: string; expiresAt: number }>();
+const authRateLimits = new Map<string, { count: number; resetAt: number }>();
+let lastAcceptedTotpStep = -1;
+
+function base32Encode(buffer: Buffer): string {
+  let bits = 0;
+  let value = 0;
+  let output = '';
+  for (const byte of buffer) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  }
+  return output;
 }
 
-function verifyPasswordScrypt(password: string, salt: string, expectedHashHex: string): boolean {
-  try {
-    const derived = crypto.scryptSync(password, salt, 64);
-    const expected = Buffer.from(expectedHashHex, 'hex');
-    if (derived.length !== expected.length) return false;
-    return crypto.timingSafeEqual(derived, expected);
-  } catch {
+function base32Decode(input: string): Buffer | null {
+  const cleaned = input.toUpperCase().replace(/[\s=-]+/g, '');
+  if (!cleaned || !/^[A-Z2-7]+$/.test(cleaned)) return null;
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (let i = 0; i < cleaned.length; i++) {
+    const idx = BASE32_ALPHABET.indexOf(cleaned[i]);
+    if (idx === -1) return null;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return bytes.length >= 10 ? Buffer.from(bytes) : null;
+}
+
+function generateTotpForCounter(secretBuf: Buffer, counter: number): string {
+  const counterBuf = Buffer.alloc(8);
+  const high = Math.floor(counter / 0x100000000);
+  const low = counter >>> 0;
+  counterBuf.writeUInt32BE(high, 0);
+  counterBuf.writeUInt32BE(low, 4);
+
+  const hmac = crypto.createHmac('sha1', secretBuf).update(counterBuf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const binary =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(binary % 1_000_000).padStart(6, '0');
+}
+
+function verifyTotpCode(
+  secretBase32: string,
+  rawCode: string,
+  enforceReplayProtection = true
+): { valid: boolean; matchedStep?: number; replayed?: boolean } {
+  const cleanedCode = rawCode.replace(/[\s-]+/g, '');
+  if (!/^\d{6}$/.test(cleanedCode)) {
+    return { valid: false };
+  }
+  const secretBuf = base32Decode(secretBase32);
+  if (!secretBuf) {
+    return { valid: false };
+  }
+
+  const nowStep = Math.floor(Date.now() / 1000 / TOTP_STEP_SECONDS);
+  const codeBuf = Buffer.from(cleanedCode, 'utf8');
+  let matchedStep: number | undefined;
+
+  for (let delta = -TOTP_WINDOW; delta <= TOTP_WINDOW; delta++) {
+    const step = nowStep + delta;
+    const expected = generateTotpForCounter(secretBuf, step);
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    if (crypto.timingSafeEqual(codeBuf, expectedBuf)) {
+      matchedStep = step;
+    }
+  }
+
+  if (matchedStep === undefined) {
+    return { valid: false };
+  }
+
+  if (enforceReplayProtection && matchedStep <= lastAcceptedTotpStep) {
+    return { valid: false, replayed: true };
+  }
+
+  return { valid: true, matchedStep };
+}
+
+function getClientIp(req: express.Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
+const AUTH_GLOBAL_RATE_LIMIT_MAX = 20;
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const globalEntry = authRateLimits.get('__global__');
+  if (globalEntry) {
+    if (now >= globalEntry.resetAt) {
+      authRateLimits.delete('__global__');
+    } else if (globalEntry.count >= AUTH_GLOBAL_RATE_LIMIT_MAX) {
+      return true;
+    }
+  }
+  const entry = authRateLimits.get(ip);
+  if (!entry) return false;
+  if (now >= entry.resetAt) {
+    authRateLimits.delete(ip);
     return false;
+  }
+  return entry.count >= AUTH_RATE_LIMIT_MAX;
+}
+
+function recordAuthFailure(ip: string) {
+  const now = Date.now();
+  for (const key of [ip, '__global__']) {
+    const entry = authRateLimits.get(key);
+    if (!entry || now >= entry.resetAt) {
+      authRateLimits.set(key, { count: 1, resetAt: now + AUTH_RATE_LIMIT_WINDOW_MS });
+    } else {
+      entry.count += 1;
+    }
+  }
+  if (authRateLimits.size > 500) {
+    for (const [key, val] of authRateLimits.entries()) {
+      if (key !== '__global__' && now >= val.resetAt) authRateLimits.delete(key);
+    }
   }
 }
 
-function verifyTimingSafeString(input: string, expected: string): boolean {
-  const inputDigest = crypto.createHash('sha256').update(input, 'utf8').digest();
-  const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
-  return crypto.timingSafeEqual(inputDigest, expectedDigest);
+function clearAuthFailures(ip: string) {
+  authRateLimits.delete(ip);
 }
 
 function readClaimedAdminAuth(): ClaimedAdminAuth | null {
   try {
     if (!fs.existsSync(ADMIN_AUTH_FILE)) return null;
     const raw = JSON.parse(fs.readFileSync(ADMIN_AUTH_FILE, 'utf-8')) as Partial<ClaimedAdminAuth>;
-    if (typeof raw?.salt === 'string' && typeof raw?.hash === 'string' && raw.salt && raw.hash) {
+    if (typeof raw?.otpSecret === 'string' && base32Decode(raw.otpSecret)) {
       return {
-        salt: raw.salt,
-        hash: raw.hash,
+        otpSecret: raw.otpSecret.trim().toUpperCase().replace(/[\s=-]+/g, ''),
         claimedAt: typeof raw.claimedAt === 'string' ? raw.claimedAt : '',
       };
     }
@@ -74,10 +205,16 @@ function readClaimedAdminAuth(): ClaimedAdminAuth | null {
   return null;
 }
 
+function getConfiguredEnvOtpSecret(): string {
+  const raw = (process.env.ADMIN_OTP_SECRET || '').trim();
+  return raw && base32Decode(raw) ? raw.toUpperCase().replace(/[\s=-]+/g, '') : '';
+}
+
 function getAdminAuthStatus() {
-  const configuredViaEnv = Boolean((process.env.ADMIN_PASSWORD || '').trim());
+  const configuredViaEnv = Boolean(getConfiguredEnvOtpSecret());
   const claimed = Boolean(readClaimedAdminAuth());
   return {
+    authType: 'totp' as const,
     configuredViaEnv,
     claimed,
     needsSetup: !configuredViaEnv && !claimed,
@@ -835,6 +972,65 @@ async function pullDatabaseFromGitHubOnStartup() {
   }
 }
 
+function getAllowedCorsOrigins(): Set<string> {
+  const allowed = new Set<string>();
+  const rawAllowed = (process.env.ALLOWED_ORIGINS || '').trim();
+  for (const item of rawAllowed.split(',')) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        allowed.add(parsed.origin);
+      }
+    } catch {}
+  }
+
+  const appUrl = (process.env.APP_URL || '').trim();
+  if (appUrl && appUrl !== 'MY_APP_URL') {
+    try {
+      const parsed = new URL(appUrl);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        allowed.add(parsed.origin);
+      }
+    } catch {}
+  }
+
+  const gh = getGitHubConfig();
+  if (gh.repo) {
+    const owner = gh.repo.split('/')[0]?.toLowerCase();
+    if (owner) {
+      allowed.add(`https://${owner}.github.io`);
+    }
+  }
+
+  return allowed;
+}
+
+// Strict Origin-Checked CORS Middleware (allows configured origins & derived GitHub Pages origin; zero wildcards)
+app.use((req, res, next) => {
+  const reqOrigin = req.headers.origin;
+  const allowedOrigins = getAllowedCorsOrigins();
+  const isAllowedOrigin = typeof reqOrigin === 'string' && allowedOrigins.has(reqOrigin);
+
+  if (isAllowedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Max-Age', '86400');
+  }
+
+  if (req.method === 'OPTIONS') {
+    if (isAllowedOrigin) {
+      return res.status(204).end();
+    }
+    return res.status(403).end();
+  }
+
+  return next();
+});
+
 // Middleware
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -845,6 +1041,7 @@ const staticImageOptions = {
   immutable: true,
   setHeaders: (res: express.Response) => {
     res.setHeader('Cache-Control', IMAGE_CACHE_CONTROL);
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   },
 };
 
@@ -868,6 +1065,7 @@ app.get('/uploads/:filename', async (req, res) => {
       if (stat.size > 0) {
         res.setHeader('Content-Type', mimeType);
         res.setHeader('Cache-Control', IMAGE_CACHE_CONTROL);
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
         return res.sendFile(localPath);
       }
     }
@@ -890,6 +1088,7 @@ app.get('/uploads/:filename', async (req, res) => {
       }
       res.setHeader('Content-Type', mimeType);
       res.setHeader('Cache-Control', IMAGE_CACHE_CONTROL);
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
       return res.send(remoteBuffer);
     }
   } catch (err) {
@@ -947,114 +1146,211 @@ function writeDatabase(data: unknown) {
 // API ROUTES
 // ============================================================================
 
-// 1. Admin Authentication Status (checks whether env passcode or first-run claimed hash exists)
+// 1. Admin Authentication Status (Google OTP / TOTP)
 app.get('/api/auth/status', (_req, res) => {
   const status = getAdminAuthStatus();
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   return res.json({
     success: true,
+    authType: status.authType,
     needsSetup: status.needsSetup,
     configuredViaEnv: status.configuredViaEnv,
   });
 });
 
-// 1-b. One-Time First-Run Admin Password Setup (locked once claimed or when ADMIN_PASSWORD env is set)
-app.post('/api/auth/setup', (req, res) => {
+// 1-b. One-Time First-Run Google OTP Setup Init (generates secret & QR; locked once claimed or env configured)
+app.post('/api/auth/setup/init', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   const status = getAdminAuthStatus();
   if (!status.needsSetup) {
     return res.status(403).json({
       success: false,
-      message: '이미 관리자 비밀번호가 설정되어 있습니다.',
+      message: '이미 구글 OTP가 등록되어 있습니다.',
     });
   }
 
-  const { password } = req.body || {};
-  if (typeof password !== 'string' || password.length < 6) {
+  try {
+    const now = Date.now();
+    for (const [id, entry] of pendingOtpSetups.entries()) {
+      if (now >= entry.expiresAt) pendingOtpSetups.delete(id);
+    }
+    if (pendingOtpSetups.size >= 20) {
+      const oldestKey = pendingOtpSetups.keys().next().value;
+      if (oldestKey) pendingOtpSetups.delete(oldestKey);
+    }
+
+    const secret = base32Encode(crypto.randomBytes(20));
+    const setupId = crypto.randomBytes(16).toString('hex');
+    pendingOtpSetups.set(setupId, { secret, expiresAt: now + SETUP_TTL_MS });
+
+    const label = encodeURIComponent(`${OTP_ISSUER}:${OTP_ACCOUNT}`);
+    const issuer = encodeURIComponent(OTP_ISSUER);
+    const otpauthUrl = `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}&algorithm=SHA1&digits=6&period=${TOTP_STEP_SECONDS}`;
+
+    const qrDataUrl = await QRCode.toDataURL(otpauthUrl, {
+      width: 240,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#000000',
+        light: '#FFFFFF',
+      },
+    });
+
+    return res.json({
+      success: true,
+      setupId,
+      secret,
+      qrDataUrl,
+      issuer: OTP_ISSUER,
+      account: OTP_ACCOUNT,
+    });
+  } catch (err) {
+    console.error('[NAGA Server] Failed to generate OTP QR setup:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'OTP QR 코드 생성 중 오류가 발생했습니다.',
+    });
+  }
+});
+
+// 1-c. One-Time First-Run Google OTP Setup Verify (verifies 6-digit code & locks registration)
+app.post('/api/auth/setup/verify', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const status = getAdminAuthStatus();
+  if (!status.needsSetup) {
+    return res.status(403).json({
+      success: false,
+      message: '이미 구글 OTP가 등록되어 있습니다. 로그인해 주세요.',
+    });
+  }
+
+  const clientIp = getClientIp(req);
+  if (isRateLimited(clientIp)) {
+    return res.status(429).json({
+      success: false,
+      message: '인증 시도가 너무 많습니다. 1분 후 다시 시도해 주세요.',
+    });
+  }
+
+  const { setupId, code } = req.body || {};
+  if (typeof setupId !== 'string' || !setupId || typeof code !== 'string' || !code.trim()) {
     return res.status(400).json({
       success: false,
-      message: '비밀번호는 최소 6자 이상으로 입력해 주세요.',
+      message: '구글 OTP 앱에 표시된 6자리 코드를 입력해 주세요.',
     });
   }
 
-  const { salt, hash } = hashPasswordScrypt(password);
+  const pending = pendingOtpSetups.get(setupId);
+  if (!pending || Date.now() >= pending.expiresAt) {
+    pendingOtpSetups.delete(setupId);
+    return res.status(400).json({
+      success: false,
+      expired: true,
+      message: 'QR 등록 시간이 만료되었습니다. 새 QR 코드로 다시 시도해 주세요.',
+    });
+  }
+
+  const verification = verifyTotpCode(pending.secret, code, false);
+  if (!verification.valid) {
+    recordAuthFailure(clientIp);
+    return res.status(401).json({
+      success: false,
+      message: 'OTP 코드가 일치하지 않습니다. 구글 OTP 앱의 현재 6자리 숫자를 확인해 주세요.',
+    });
+  }
+
   const record: ClaimedAdminAuth = {
-    salt,
-    hash,
+    otpSecret: pending.secret,
     claimedAt: new Date().toISOString(),
   };
 
   try {
+    // Allow replacing legacy password-only file only if no OTP secret has been claimed yet
+    if (fs.existsSync(ADMIN_AUTH_FILE) && !readClaimedAdminAuth()) {
+      fs.unlinkSync(ADMIN_AUTH_FILE);
+    }
     fs.writeFileSync(ADMIN_AUTH_FILE, JSON.stringify(record, null, 2), {
       encoding: 'utf-8',
       flag: 'wx',
       mode: 0o600,
     });
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === 'EEXIST') {
+    const errCode = (err as NodeJS.ErrnoException)?.code;
+    if (errCode === 'EEXIST') {
       return res.status(409).json({
         success: false,
-        message: '이미 관리자 비밀번호가 설정되었습니다. 로그인해 주세요.',
+        message: '이미 구글 OTP가 등록되었습니다. 로그인해 주세요.',
       });
     }
     return res.status(500).json({
       success: false,
-      message: '관리자 비밀번호 저장 중 오류가 발생했습니다.',
+      message: '구글 OTP 설정 저장 중 오류가 발생했습니다.',
     });
+  }
+
+  pendingOtpSetups.clear();
+  clearAuthFailures(clientIp);
+  if (typeof verification.matchedStep === 'number') {
+    lastAcceptedTotpStep = verification.matchedStep;
   }
 
   return res.json({
     success: true,
     token: issueAdminSessionToken(),
-    message: '관리자 비밀번호가 설정되어 로그인되었습니다.',
+    message: '구글 OTP 등록이 완료되어 로그인되었습니다.',
   });
 });
 
-// 1-c. Password-Only Admin Authentication (verified server-side only)
+// 1-d. Google OTP (TOTP) Admin Login (verified server-side only)
 app.post('/api/auth/login', (req, res) => {
-  const { password } = req.body || {};
-  if (typeof password !== 'string' || !password) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const clientIp = getClientIp(req);
+  if (isRateLimited(clientIp)) {
+    return res.status(429).json({
+      success: false,
+      message: '인증 시도가 너무 많습니다. 1분 후 다시 시도해 주세요.',
+    });
+  }
+
+  const { code } = req.body || {};
+  if (typeof code !== 'string' || !/^\d{6}$/.test(code.replace(/[\s-]+/g, ''))) {
     return res.status(400).json({
       success: false,
-      message: '비밀번호를 입력해 주세요.',
+      message: '구글 OTP 6자리 숫자를 정확히 입력해 주세요.',
     });
   }
 
-  const envPassword = (process.env.ADMIN_PASSWORD || '').trim();
-  if (envPassword) {
-    if (verifyTimingSafeString(password, envPassword)) {
-      return res.json({
-        success: true,
-        token: issueAdminSessionToken(),
-        message: '관리자 인증에 성공했습니다.',
-      });
-    }
-    return res.status(401).json({
-      success: false,
-      message: '비밀번호가 올바르지 않습니다.',
-    });
-  }
+  const envSecret = getConfiguredEnvOtpSecret();
+  const activeSecret = envSecret || readClaimedAdminAuth()?.otpSecret || '';
 
-  const claimed = readClaimedAdminAuth();
-  if (!claimed) {
+  if (!activeSecret) {
     return res.status(403).json({
       success: false,
       needsSetup: true,
-      message: '최초 관리자 비밀번호를 먼저 설정해 주세요.',
+      message: '구글 OTP가 아직 등록되지 않았습니다. 먼저 QR 코드를 등록해 주세요.',
     });
   }
 
-  if (verifyPasswordScrypt(password, claimed.salt, claimed.hash)) {
+  const verification = verifyTotpCode(activeSecret, code, true);
+  if (verification.valid) {
+    clearAuthFailures(clientIp);
+    if (typeof verification.matchedStep === 'number') {
+      lastAcceptedTotpStep = verification.matchedStep;
+    }
     return res.json({
       success: true,
       token: issueAdminSessionToken(),
-      message: '관리자 인증에 성공했습니다.',
+      message: '구글 OTP 인증에 성공했습니다.',
     });
   }
 
+  recordAuthFailure(clientIp);
   return res.status(401).json({
     success: false,
-    message: '비밀번호가 올바르지 않습니다.',
+    message: verification.replayed
+      ? '방금 사용한 코드입니다. 30초 뒤 새로 생성되는 6자리 코드를 입력해 주세요.'
+      : 'OTP 코드가 올바르지 않습니다. 구글 OTP 앱의 현재 6자리 숫자를 확인해 주세요.',
   });
 });
 

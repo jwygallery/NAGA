@@ -34,6 +34,7 @@ jobs:
         env:
           GITHUB_PAGES: 'true'
           REPO_NAME: ${{ github.event.repository.name }}
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL || secrets.BACKEND_URL || secrets.API_BASE_URL }}
         run: |
           if [[ "$REPO_NAME" == *.github.io ]]; then
             export VITE_BASE_URL="/"
