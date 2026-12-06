@@ -2,7 +2,8 @@ import React, { useState, useEffect, useId, useRef, useCallback } from 'react';
 import { ChevronLeft, ChevronRight, ArrowLeft, ArrowRight, Check, Edit2 } from 'lucide-react';
 import { IMAGE_REGISTRY } from './imageRegistry';
 import { DEFAULT_NAGA_DATA, DEFAULT_JOIN_NOTICES, normalizeNagaData } from './defaultData';
-import { ActivityItem, ProductItem, HeroSlideItem, JoinNoticeData, JoinNoticeItem, NagaAppData } from './types';
+import { ActivityItem, ProductItem, HeroSlideItem, JoinNoticeItem, NagaAppData, RecoveryContentBlock } from './types';
+import { buildFallbackBlocks } from './dataTemplate';
 import { AdminLoginModal } from './components/AdminLoginModal';
 import { AdminConsoleModal, SaveDataResult } from './components/AdminConsoleModal';
 import {
@@ -120,6 +121,51 @@ function SubViewFooter({ isAdminLoggedIn, onAdminClick }: SubViewFooterProps) {
         <div>© 2024 NAGA™. ALL RIGHTS RESERVED.</div>
       </div>
     </footer>
+  );
+}
+
+interface BlogPostBlocksProps {
+  blocks: RecoveryContentBlock[];
+  titlePrefix: string;
+}
+
+function BlogPostBlocks({ blocks, titlePrefix }: BlogPostBlocksProps) {
+  return (
+    <div className="space-y-7 sm:space-y-9">
+      {blocks.map((block, idx) => {
+        if (block.type === 'image') {
+          if (!block.content) return null;
+          return (
+            <figure key={block.id || idx} className="space-y-2">
+              <div className="w-full border border-white/20 bg-zinc-900 overflow-hidden">
+                <img
+                  src={resolveAssetUrl(block.content)}
+                  alt={block.caption || `${titlePrefix} 본문 사진 ${idx + 1}`}
+                  className="w-full h-auto object-contain"
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                />
+              </div>
+              {block.caption?.trim() && (
+                <figcaption className="text-xs font-mono text-white/55 tracking-wider text-center pt-0.5 break-keep">
+                  {block.caption}
+                </figcaption>
+              )}
+            </figure>
+          );
+        }
+
+        return (
+          <div
+            key={block.id || idx}
+            className="text-sm sm:text-base font-sans text-white/90 leading-relaxed sm:leading-loose whitespace-pre-line break-keep"
+          >
+            {block.content}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -779,36 +825,12 @@ export default function App() {
               /* ACTIVITY BLOG POST VIEW (로케이션 · 누적고도 · 이동거리 + 본문 블록) */
               /* ============================================================== */
               (() => {
-                const postBlocks =
-                  Array.isArray(selectedActivity.blocks) && selectedActivity.blocks.length > 0
-                    ? selectedActivity.blocks
-                    : [
-                        ...(selectedActivity.images?.[0]
-                          ? [
-                              {
-                                id: 'act-fallback-img-0',
-                                type: 'image' as const,
-                                content: selectedActivity.images[0],
-                                caption: '',
-                              },
-                            ]
-                          : []),
-                        ...(selectedActivity.description?.trim()
-                          ? [
-                              {
-                                id: 'act-fallback-txt-0',
-                                type: 'text' as const,
-                                content: selectedActivity.description,
-                              },
-                            ]
-                          : []),
-                        ...(selectedActivity.images?.slice(1) || []).map((img, idx) => ({
-                          id: `act-fallback-img-${idx + 1}`,
-                          type: 'image' as const,
-                          content: img,
-                          caption: '',
-                        })),
-                      ];
+                const postBlocks = buildFallbackBlocks(
+                  'act-fallback',
+                  selectedActivity.blocks,
+                  selectedActivity.images || [],
+                  selectedActivity.description || ''
+                );
 
                 return (
                   <article
@@ -896,44 +918,7 @@ export default function App() {
                     </header>
 
                     {/* Blog Post Body: 사용자가 배치한 순서대로 사진과 글이 스크롤되며 노출 (원본 비율 유지) */}
-                    <div className="space-y-7 sm:space-y-9">
-                      {postBlocks.map((block, idx) => {
-                        if (block.type === 'image') {
-                          if (!block.content) return null;
-                          return (
-                            <figure key={block.id || idx} className="space-y-2">
-                              <div className="w-full border border-white/20 bg-zinc-900 overflow-hidden">
-                                <img
-                                  src={resolveAssetUrl(block.content)}
-                                  alt={
-                                    block.caption ||
-                                    `${selectedActivity.title} 본문 사진 ${idx + 1}`
-                                  }
-                                  className="w-full h-auto object-contain"
-                                  loading="lazy"
-                                  decoding="async"
-                                  referrerPolicy="no-referrer"
-                                />
-                              </div>
-                              {block.caption?.trim() && (
-                                <figcaption className="text-xs font-mono text-white/55 tracking-wider text-center pt-0.5 break-keep">
-                                  {block.caption}
-                                </figcaption>
-                              )}
-                            </figure>
-                          );
-                        }
-
-                        return (
-                          <div
-                            key={block.id || idx}
-                            className="text-sm sm:text-base font-sans text-white/90 leading-relaxed sm:leading-loose whitespace-pre-line break-keep"
-                          >
-                            {block.content}
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <BlogPostBlocks blocks={postBlocks} titlePrefix={selectedActivity.title} />
 
                     {/* Bottom Back Button */}
                     <div className="mt-12 sm:mt-16 pt-8 border-t border-white/20">
@@ -1048,30 +1033,16 @@ export default function App() {
                     ? selectedProduct.subtitle
                     : selectedProduct.usage || selectedProduct.category || '';
 
-                const postBlocks =
-                  Array.isArray(selectedProduct.blocks) && selectedProduct.blocks.length > 0
-                    ? selectedProduct.blocks
-                    : [
-                        ...(selectedProduct.image
-                          ? [
-                              {
-                                id: 'fallback-img-0',
-                                type: 'image' as const,
-                                content: selectedProduct.image,
-                                caption: '',
-                              },
-                            ]
-                          : []),
-                        ...(selectedProduct.detailDescription || selectedProduct.usage
-                          ? [
-                              {
-                                id: 'fallback-txt-0',
-                                type: 'text' as const,
-                                content: selectedProduct.detailDescription || selectedProduct.usage || '',
-                              },
-                            ]
-                          : []),
-                      ];
+                const postBlocks = buildFallbackBlocks(
+                  'prod-fallback',
+                  selectedProduct.blocks,
+                  selectedProduct.images?.length
+                    ? selectedProduct.images
+                    : selectedProduct.image
+                    ? [selectedProduct.image]
+                    : [],
+                  selectedProduct.detailDescription || selectedProduct.usage || ''
+                );
 
                 return (
                   <article
@@ -1118,44 +1089,7 @@ export default function App() {
                     </header>
 
                     {/* Blog Post Body: 사용자가 배치한 순서대로 사진과 글이 스크롤되며 노출 (원본 비율 유지) */}
-                    <div className="space-y-7 sm:space-y-9">
-                      {postBlocks.map((block, idx) => {
-                        if (block.type === 'image') {
-                          if (!block.content) return null;
-                          return (
-                            <figure key={block.id || idx} className="space-y-2">
-                              <div className="w-full border border-white/20 bg-zinc-900 overflow-hidden">
-                                <img
-                                  src={resolveAssetUrl(block.content)}
-                                  alt={
-                                    block.caption ||
-                                    `${selectedProduct.name} 본문 사진 ${idx + 1}`
-                                  }
-                                  className="w-full h-auto object-contain"
-                                  loading="lazy"
-                                  decoding="async"
-                                  referrerPolicy="no-referrer"
-                                />
-                              </div>
-                              {block.caption?.trim() && (
-                                <figcaption className="text-xs font-mono text-white/55 tracking-wider text-center pt-0.5 break-keep">
-                                  {block.caption}
-                                </figcaption>
-                              )}
-                            </figure>
-                          );
-                        }
-
-                        return (
-                          <div
-                            key={block.id || idx}
-                            className="text-sm sm:text-base font-sans text-white/90 leading-relaxed sm:leading-loose whitespace-pre-line break-keep"
-                          >
-                            {block.content}
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <BlogPostBlocks blocks={postBlocks} titlePrefix={selectedProduct.name} />
 
                     {/* Bottom Back Button */}
                     <div className="mt-12 sm:mt-16 pt-8 border-t border-white/20">

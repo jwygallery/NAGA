@@ -38,6 +38,16 @@ import {
   clearGitHubDirectConfig,
   hasGitHubDirectConfig,
 } from '../githubDirect';
+import { buildFallbackBlocks } from '../dataTemplate';
+import { BlogBlockListEditor } from './BlogBlockListEditor';
+
+function moveArrayItem<T>(list: T[], fromIdx: number, direction: 'up' | 'down'): T[] | null {
+  const targetIdx = direction === 'up' ? fromIdx - 1 : fromIdx + 1;
+  if (targetIdx < 0 || targetIdx >= list.length) return null;
+  const next = [...list];
+  [next[fromIdx], next[targetIdx]] = [next[targetIdx], next[fromIdx]];
+  return next;
+}
 
 export interface SaveDataResult {
   success: boolean;
@@ -86,40 +96,16 @@ export function AdminConsoleModal({
 
   const onCloseRef = React.useRef(onClose);
   onCloseRef.current = onClose;
+  const initialActivitiesRef = React.useRef(initialData.activities);
+  initialActivitiesRef.current = initialData.activities;
 
-  const getActivityBlocks = (act: Partial<ActivityItem>): RecoveryContentBlock[] => {
-    if (Array.isArray(act.blocks) && act.blocks.length > 0) {
-      return act.blocks;
-    }
-    const fallbackBlocks: RecoveryContentBlock[] = [];
-    const imgs = Array.isArray(act.images) ? act.images.filter(Boolean) : [];
-    const idPrefix = act.id || 'act';
-    if (imgs[0]) {
-      fallbackBlocks.push({
-        id: `${idPrefix}-block-img-0`,
-        type: 'image',
-        content: imgs[0],
-        caption: '',
-      });
-    }
-    if (act.description && act.description.trim()) {
-      fallbackBlocks.push({
-        id: `${idPrefix}-block-txt-0`,
-        type: 'text',
-        content: act.description,
-        caption: '',
-      });
-    }
-    for (let i = 1; i < imgs.length; i++) {
-      fallbackBlocks.push({
-        id: `${idPrefix}-block-img-${i}`,
-        type: 'image',
-        content: imgs[i],
-        caption: '',
-      });
-    }
-    return fallbackBlocks;
-  };
+  const getActivityBlocks = (act: Partial<ActivityItem>): RecoveryContentBlock[] =>
+    buildFallbackBlocks(
+      act.id || 'act',
+      act.blocks,
+      Array.isArray(act.images) ? act.images : [],
+      act.description || ''
+    );
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -129,7 +115,7 @@ export function AdminConsoleModal({
       setActiveTab(initialTab);
     }
     if (initialEditActivityId) {
-      const target = initialData.activities.find((a) => a.id === initialEditActivityId);
+      const target = initialActivitiesRef.current.find((a) => a.id === initialEditActivityId);
       if (target) {
         setActiveTab('activities');
         setActivityForm({
@@ -141,7 +127,7 @@ export function AdminConsoleModal({
         setIsCreatingNewActivity(false);
       }
     }
-  }, [isOpen, initialTab, initialEditActivityId, initialData.activities]);
+  }, [isOpen, initialTab, initialEditActivityId]);
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -544,13 +530,8 @@ export function AdminConsoleModal({
   };
 
   const handleMoveActivityBlock = (blockIdx: number, direction: 'up' | 'down') => {
-    const nextBlocks = [...getActivityBlocks(activityForm)];
-    const targetIdx = direction === 'up' ? blockIdx - 1 : blockIdx + 1;
-    if (targetIdx < 0 || targetIdx >= nextBlocks.length) return;
-    const temp = nextBlocks[blockIdx];
-    nextBlocks[blockIdx] = nextBlocks[targetIdx];
-    nextBlocks[targetIdx] = temp;
-    updateActivityForm({ blocks: nextBlocks });
+    const nextBlocks = moveArrayItem(getActivityBlocks(activityForm), blockIdx, direction);
+    if (nextBlocks) updateActivityForm({ blocks: nextBlocks });
   };
 
   const handleDeleteActivityBlock = (blockIdx: number) => {
@@ -599,13 +580,10 @@ export function AdminConsoleModal({
   };
 
   const handleMoveActivity = (index: number, direction: 'up' | 'down') => {
-    const newIdx = direction === 'up' ? index - 1 : index + 1;
-    if (newIdx < 0 || newIdx >= data.activities.length) return;
-    const newActs = [...data.activities];
-    const temp = newActs[index];
-    newActs[index] = newActs[newIdx];
-    newActs[newIdx] = temp;
-    setData((prev) => ({ ...prev, activities: newActs }));
+    setData((prev) => {
+      const nextActs = moveArrayItem(prev.activities, index, direction);
+      return nextActs ? { ...prev, activities: nextActs } : prev;
+    });
   };
 
   // --------------------------------------------------------------------------
@@ -633,18 +611,15 @@ export function AdminConsoleModal({
   };
 
   const handleMoveHeroSlide = (index: number, direction: 'up' | 'down') => {
-    const newIdx = direction === 'up' ? index - 1 : index + 1;
-    if (newIdx < 0 || newIdx >= data.heroSlides.length) return;
-    const nextSlides = [...data.heroSlides];
-    const temp = nextSlides[index];
-    nextSlides[index] = nextSlides[newIdx];
-    nextSlides[newIdx] = temp;
-    setData((prev) => ({ ...prev, heroSlides: nextSlides }));
+    setData((prev) => {
+      const nextSlides = moveArrayItem(prev.heroSlides, index, direction);
+      return nextSlides ? { ...prev, heroSlides: nextSlides } : prev;
+    });
   };
 
   const handleDeleteHeroSlide = (id: string) => {
     if (data.heroSlides.length <= 1) {
-      alert('히어로 슬라이드는 최소 1개 이상 유지되어야 합니다.');
+      setSaveStatus('히어로 슬라이드는 최소 1개 이상 유지되어야 합니다.');
       return;
     }
     setData((prev) => ({
@@ -657,43 +632,17 @@ export function AdminConsoleModal({
   // --------------------------------------------------------------------------
   // Recovery Blog Post Handlers (Cover Photo + Title + Subtitle + Body Blocks)
   // --------------------------------------------------------------------------
-  const getProductBlocks = (prod: ProductItem): RecoveryContentBlock[] => {
-    if (Array.isArray(prod.blocks) && prod.blocks.length > 0) {
-      return prod.blocks;
-    }
-    const fallbackBlocks: RecoveryContentBlock[] = [];
-    const imgs =
+  const getProductBlocks = (prod: ProductItem): RecoveryContentBlock[] =>
+    buildFallbackBlocks(
+      prod.id,
+      prod.blocks,
       Array.isArray(prod.images) && prod.images.length > 0
         ? prod.images
         : prod.image
         ? [prod.image]
-        : [];
-    if (imgs[0]) {
-      fallbackBlocks.push({
-        id: `${prod.id}-block-img-0`,
-        type: 'image',
-        content: imgs[0],
-        caption: '',
-      });
-    }
-    const textContent = prod.detailDescription || prod.usage || '';
-    if (textContent.trim()) {
-      fallbackBlocks.push({
-        id: `${prod.id}-block-txt-0`,
-        type: 'text',
-        content: textContent,
-      });
-    }
-    for (let i = 1; i < imgs.length; i++) {
-      fallbackBlocks.push({
-        id: `${prod.id}-block-img-${i}`,
-        type: 'image',
-        content: imgs[i],
-        caption: '',
-      });
-    }
-    return fallbackBlocks;
-  };
+        : [],
+      prod.detailDescription || prod.usage || ''
+    );
 
   const syncProductFromBlocks = (
     prod: ProductItem,
@@ -755,21 +704,15 @@ export function AdminConsoleModal({
   };
 
   const handleMoveProduct = (index: number, direction: 'up' | 'down') => {
-    const targetIdx = direction === 'up' ? index - 1 : index + 1;
-    if (targetIdx < 0 || targetIdx >= data.products.length) return;
-    const nextProducts = [...data.products];
-    const temp = nextProducts[index];
-    nextProducts[index] = nextProducts[targetIdx];
-    nextProducts[targetIdx] = temp;
-    setData((prev) => ({
-      ...prev,
-      products: nextProducts,
-    }));
+    setData((prev) => {
+      const nextProducts = moveArrayItem(prev.products, index, direction);
+      return nextProducts ? { ...prev, products: nextProducts } : prev;
+    });
   };
 
   const handleDeleteProduct = (id: string) => {
     if (data.products.length <= 1) {
-      alert('리커버리 글은 최소 1개 이상 유지되어야 합니다.');
+      setSaveStatus('리커버리 글은 최소 1개 이상 유지되어야 합니다.');
       return;
     }
     if (!window.confirm('이 리커버리 블로그 글을 삭제하시겠습니까?')) return;
@@ -841,30 +784,26 @@ export function AdminConsoleModal({
       ...prev,
       products: prev.products.map((p) => {
         if (p.id !== prodId) return p;
-        const nextBlocks = [...getProductBlocks(p)];
-        const targetIdx = direction === 'up' ? blockIdx - 1 : blockIdx + 1;
-        if (targetIdx < 0 || targetIdx >= nextBlocks.length) return p;
-        const temp = nextBlocks[blockIdx];
-        nextBlocks[blockIdx] = nextBlocks[targetIdx];
-        nextBlocks[targetIdx] = temp;
-        return syncProductFromBlocks(p, nextBlocks);
+        const nextBlocks = moveArrayItem(getProductBlocks(p), blockIdx, direction);
+        return nextBlocks ? syncProductFromBlocks(p, nextBlocks) : p;
       }),
     }));
   };
 
   const handleDeleteProductBlock = (prodId: string, blockIdx: number) => {
+    const targetProd = data.products.find((p) => p.id === prodId);
+    if (!targetProd) return;
+    const currentBlocks = getProductBlocks(targetProd);
+    if (currentBlocks.length <= 1) {
+      setSaveStatus('본문에는 최소 1개 이상의 블록(사진 또는 글)이 있어야 합니다.');
+      return;
+    }
+    const nextBlocks = currentBlocks.filter((_, idx) => idx !== blockIdx);
     setData((prev) => ({
       ...prev,
-      products: prev.products.map((p) => {
-        if (p.id !== prodId) return p;
-        const currentBlocks = getProductBlocks(p);
-        if (currentBlocks.length <= 1) {
-          alert('본문에는 최소 1개 이상의 블록(사진 또는 글)이 있어야 합니다.');
-          return p;
-        }
-        const nextBlocks = currentBlocks.filter((_, idx) => idx !== blockIdx);
-        return syncProductFromBlocks(p, nextBlocks);
-      }),
+      products: prev.products.map((p) =>
+        p.id === prodId ? syncProductFromBlocks(p, nextBlocks) : p
+      ),
     }));
   };
 
@@ -928,12 +867,8 @@ export function AdminConsoleModal({
   };
 
   const handleMoveJoinSession = (index: number, direction: 'up' | 'down') => {
-    const newIdx = direction === 'up' ? index - 1 : index + 1;
-    if (newIdx < 0 || newIdx >= joinNoticesList.length) return;
-    const nextList = [...joinNoticesList];
-    const temp = nextList[index];
-    nextList[index] = nextList[newIdx];
-    nextList[newIdx] = temp;
+    const nextList = moveArrayItem(joinNoticesList, index, direction);
+    if (!nextList) return;
     setData((prev) => ({
       ...prev,
       joinNotice: nextList.find((n) => n.isActive) || nextList[0],
@@ -943,7 +878,7 @@ export function AdminConsoleModal({
 
   const handleDeleteJoinSession = (id: string, title: string) => {
     if (joinNoticesList.length <= 1) {
-      alert('모집 세션은 최소 1개 이상 유지되어야 합니다.');
+      setSaveStatus('모집 세션은 최소 1개 이상 유지되어야 합니다.');
       return;
     }
     if (!window.confirm(`"${title}" 모집 세션을 삭제하시겠습니까?`)) return;
@@ -1337,242 +1272,31 @@ export function AdminConsoleModal({
                   </div>
 
                   {/* SECTION 2: BLOG BODY BLOCKS (본문 — 사진과 글 자유 배치) */}
-                  <div className="border border-white/20 bg-white/[0.01] p-4 sm:p-5 space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/15 pb-3">
-                      <div>
-                        <span className="font-mono text-xs font-bold tracking-[0.18em] text-white uppercase block">
-                          2. 본문 구성 (BODY · 사진과 글을 원하는 순서대로 배치)
-                        </span>
-                        <p className="text-[11px] font-mono text-white/45 mt-0.5">
-                          리커버리 블로그와 동일하게 위에서 아래로 스크롤되는 순서 그대로 사진 블록과 글 블록을 배치하세요.
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => handleAddActivityBlock('text')}
-                          className="px-3 py-2 bg-white text-black hover:bg-white/90 font-mono text-[11px] font-bold tracking-[0.12em] uppercase transition-colors flex items-center gap-1.5 border border-white"
-                        >
-                          <Plus size={13} />
-                          <span>+ 글(텍스트) 블록 추가</span>
-                        </button>
-
-                        <label className="px-3 py-2 bg-white/10 hover:bg-white hover:text-black text-white font-mono text-[11px] font-bold tracking-[0.12em] uppercase cursor-pointer transition-colors flex items-center gap-1.5 border border-white/40">
-                          <Upload size={13} />
-                          <span>
-                            {uploadingField === 'act-add-block-img'
-                              ? '사진 업로드 중...'
-                              : '+ 사진 업로드로 블록 추가'}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="sr-only"
-                            onChange={(e) =>
-                              handleFileUpload(
-                                e,
-                                (newUrl) => handleAddActivityBlock('image', newUrl),
-                                'act-add-block-img'
-                              )
-                            }
-                          />
-                        </label>
-                      </div>
-                    </div>
-
-                    {/* Sequential Blocks List */}
-                    <div className="space-y-4">
-                      {activityBlocks.map((block, blockIdx) => {
-                        const blockFieldKey = `act-block-${blockIdx}`;
-                        return (
-                          <div
-                            key={block.id || blockIdx}
-                            className="border border-white/25 bg-black p-3.5 sm:p-4 space-y-3"
-                          >
-                            {/* Block Top Bar */}
-                            <div className="flex items-center justify-between gap-2 flex-wrap border-b border-white/10 pb-2.5">
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-[11px] font-bold text-white/80 tracking-[0.15em] tabular-nums">
-                                  #{String(blockIdx + 1).padStart(2, '0')}
-                                </span>
-                                <span
-                                  className={`font-mono text-[10px] px-2 py-0.5 border uppercase tracking-wider ${
-                                    block.type === 'image'
-                                      ? 'border-white/50 bg-white/10 text-white font-bold'
-                                      : 'border-white/30 bg-white/[0.03] text-white/80'
-                                  }`}
-                                >
-                                  {block.type === 'image' ? '사진 (PHOTO)' : '글 (TEXT)'}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-1.5 font-mono text-[11px] flex-wrap">
-                                <button
-                                  type="button"
-                                  onClick={() => handleMoveActivityBlock(blockIdx, 'up')}
-                                  disabled={blockIdx === 0}
-                                  title="위 순서로 이동"
-                                  className="p-1 border border-white/25 hover:border-white disabled:opacity-30 text-white transition-colors"
-                                >
-                                  <ArrowUp size={13} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleMoveActivityBlock(blockIdx, 'down')}
-                                  disabled={blockIdx === activityBlocks.length - 1}
-                                  title="아래 순서로 이동"
-                                  className="p-1 border border-white/25 hover:border-white disabled:opacity-30 text-white transition-colors"
-                                >
-                                  <ArrowDown size={13} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteActivityBlock(blockIdx)}
-                                  title="이 블록 삭제"
-                                  className="p-1 border border-red-500/40 text-red-400 hover:bg-red-950/60 transition-colors"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              </div>
-                            </div>
-
-                            {/* Block Content Editor */}
-                            {block.type === 'text' ? (
-                              <div>
-                                <textarea
-                                  rows={4}
-                                  value={block.content}
-                                  onChange={(e) =>
-                                    handleUpdateActivityBlock(blockIdx, {
-                                      content: e.target.value,
-                                    })
-                                  }
-                                  placeholder="여기에 본문 글을 작성하세요. 엔터(줄바꿈)가 블로그 본문에 그대로 반영됩니다."
-                                  className="w-full bg-neutral-950 border border-white/30 focus:border-white p-3 text-white text-xs sm:text-sm font-sans resize-y leading-relaxed"
-                                />
-                              </div>
-                            ) : (
-                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start font-mono text-xs">
-                                {/* Left: Photo Preview + Caption directly underneath */}
-                                <div className="sm:col-span-6 space-y-2">
-                                  <div className="relative aspect-[4/3] bg-neutral-900 border border-white/20 overflow-hidden">
-                                    {block.content ? (
-                                      <img
-                                        src={resolveAssetUrl(block.content)}
-                                        alt={block.caption || `본문 사진 #${blockIdx + 1}`}
-                                        className="w-full h-full object-cover"
-                                      />
-                                    ) : (
-                                      <div className="w-full h-full flex items-center justify-center text-white/30">
-                                        사진 없음
-                                      </div>
-                                    )}
-                                  </div>
-                                  <div>
-                                    <label className="block text-[10px] text-white/50 mb-1">
-                                      사진 아래 캡션 (선택사항 · 사진 바로 밑에 표시)
-                                    </label>
-                                    <input
-                                      type="text"
-                                      value={block.caption || ''}
-                                      onChange={(e) =>
-                                        handleUpdateActivityBlock(blockIdx, {
-                                          caption: e.target.value,
-                                        })
-                                      }
-                                      placeholder="예: 백운대 정상 능선 구간"
-                                      className="w-full bg-neutral-950 border border-white/25 focus:border-white px-2.5 py-2 text-xs text-white font-sans text-center placeholder:text-white/30"
-                                    />
-                                  </div>
-                                </div>
-
-                                {/* Right: Upload & Direct URL */}
-                                <div className="sm:col-span-6 space-y-2.5">
-                                  <label className="block w-full py-2.5 px-3 bg-white/10 hover:bg-white hover:text-black border border-white/30 text-center font-mono text-xs uppercase cursor-pointer transition-colors">
-                                    <span>
-                                      {uploadingField === blockFieldKey
-                                        ? '업로드 중...'
-                                        : '내 기기에서 이 사진 변경'}
-                                    </span>
-                                    <input
-                                      type="file"
-                                      accept="image/*"
-                                      className="sr-only"
-                                      onChange={(e) =>
-                                        handleFileUpload(
-                                          e,
-                                          (newUrl) =>
-                                            handleUpdateActivityBlock(blockIdx, {
-                                              content: newUrl,
-                                            }),
-                                          blockFieldKey
-                                        )
-                                      }
-                                    />
-                                  </label>
-
-                                  <div>
-                                    <label className="block text-[10px] text-white/40 mb-1">
-                                      이미지 경로 직접 입력 (선택)
-                                    </label>
-                                    <input
-                                      type="text"
-                                      value={block.content}
-                                      onChange={(e) =>
-                                        handleUpdateActivityBlock(blockIdx, {
-                                          content: e.target.value,
-                                        })
-                                      }
-                                      placeholder="/uploads/photo.jpg"
-                                      className="w-full bg-black border border-white/20 p-1.5 text-[10px] text-white/60"
-                                    />
-                                  </div>
-
-                                  <p className="text-[11px] font-sans text-white/40 leading-relaxed pt-1">
-                                    왼쪽 사진 바로 아래 입력한 캡션은 실제 블로그 글에서도 사진 밑에 동일한 위치로 표시됩니다.
-                                  </p>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Bottom Quick Add Block Bar */}
-                    <div className="pt-2 flex items-center justify-center sm:justify-start gap-2.5 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => handleAddActivityBlock('text')}
-                        className="px-4 py-2.5 bg-white text-black hover:bg-white/90 font-mono text-xs font-bold tracking-[0.14em] uppercase transition-colors flex items-center gap-1.5 border border-white"
-                      >
-                        <Plus size={14} />
-                        <span>+ 본문 하단에 글(텍스트) 추가</span>
-                      </button>
-
-                      <label className="px-4 py-2.5 bg-white/10 hover:bg-white hover:text-black text-white font-mono text-xs font-bold tracking-[0.14em] uppercase cursor-pointer transition-colors flex items-center gap-1.5 border border-white/40">
-                        <Upload size={14} />
-                        <span>
-                          {uploadingField === 'act-add-block-img-bottom'
-                            ? '사진 업로드 중...'
-                            : '+ 본문 하단에 사진 업로드 추가'}
-                        </span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="sr-only"
-                          onChange={(e) =>
-                            handleFileUpload(
-                              e,
-                              (newUrl) => handleAddActivityBlock('image', newUrl),
-                              'act-add-block-img-bottom'
-                            )
-                          }
-                        />
-                      </label>
-                    </div>
-                  </div>
+                  <BlogBlockListEditor
+                    idPrefix="act"
+                    blocks={activityBlocks}
+                    description="리커버리 블로그와 동일하게 위에서 아래로 스크롤되는 순서 그대로 사진 블록과 글 블록을 배치하세요."
+                    captionPlaceholder="예: 백운대 정상 능선 구간"
+                    uploadingField={uploadingField}
+                    onAddTextBlock={() => handleAddActivityBlock('text')}
+                    onUploadImageBlock={(e, fieldKey) =>
+                      handleFileUpload(
+                        e,
+                        (newUrl) => handleAddActivityBlock('image', newUrl),
+                        fieldKey
+                      )
+                    }
+                    onReplaceBlockImage={(e, blockIdx, fieldKey) =>
+                      handleFileUpload(
+                        e,
+                        (newUrl) => handleUpdateActivityBlock(blockIdx, { content: newUrl }),
+                        fieldKey
+                      )
+                    }
+                    onUpdateBlock={handleUpdateActivityBlock}
+                    onMoveBlock={handleMoveActivityBlock}
+                    onDeleteBlock={handleDeleteActivityBlock}
+                  />
 
                   <div className="flex items-center gap-3 pt-3 border-t border-white/20">
                     <button
@@ -1988,254 +1712,36 @@ export function AdminConsoleModal({
                     </div>
 
                     {/* SECTION 2: BLOG BODY BLOCKS (본문 — 사진과 글 자유 배치) */}
-                    <div className="border border-white/20 bg-white/[0.01] p-4 sm:p-5 space-y-4">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/15 pb-3">
-                        <div>
-                          <span className="font-mono text-xs font-bold tracking-[0.18em] text-white uppercase block">
-                            2. 본문 구성 (BODY · 사진과 글을 원하는 순서대로 배치)
-                          </span>
-                          <p className="text-[11px] font-mono text-white/45 mt-0.5">
-                            블로그 글을 읽을 때 위에서 아래로 스크롤되는 순서 그대로 사진 블록과 글 블록을 배치하세요.
-                          </p>
-                        </div>
-
-                        {/* Top Quick Add Block Buttons */}
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => handleAddProductBlock(prod.id, 'text')}
-                            className="px-3 py-2 bg-white text-black hover:bg-white/90 font-mono text-[11px] font-bold tracking-[0.12em] uppercase transition-colors flex items-center gap-1.5 border border-white"
-                          >
-                            <Plus size={13} />
-                            <span>+ 글(텍스트) 블록 추가</span>
-                          </button>
-
-                          <label className="px-3 py-2 bg-white/10 hover:bg-white hover:text-black text-white font-mono text-[11px] font-bold tracking-[0.12em] uppercase cursor-pointer transition-colors flex items-center gap-1.5 border border-white/40">
-                            <Upload size={13} />
-                            <span>
-                              {uploadingField === `prod-add-block-img-${prod.id}`
-                                ? '사진 업로드 중...'
-                                : '+ 사진 업로드로 블록 추가'}
-                            </span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="sr-only"
-                              onChange={(e) =>
-                                handleFileUpload(
-                                  e,
-                                  (newUrl) =>
-                                    handleAddProductBlock(prod.id, 'image', newUrl),
-                                  `prod-add-block-img-${prod.id}`
-                                )
-                              }
-                            />
-                          </label>
-                        </div>
-                      </div>
-
-                      {/* Sequential Blocks List */}
-                      <div className="space-y-4">
-                        {blocks.map((block, blockIdx) => {
-                          const blockFieldKey = `prod-${prod.id}-block-${blockIdx}`;
-                          return (
-                            <div
-                              key={block.id || blockIdx}
-                              className="border border-white/25 bg-black p-3.5 sm:p-4 space-y-3"
-                            >
-                              {/* Block Top Bar: Index, Type Badge, Reorder & Delete */}
-                              <div className="flex items-center justify-between gap-2 flex-wrap border-b border-white/10 pb-2.5">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-mono text-[11px] font-bold text-white/80 tracking-[0.15em]">
-                                    #{String(blockIdx + 1).padStart(2, '0')}
-                                  </span>
-                                  <span
-                                    className={`font-mono text-[10px] px-2 py-0.5 border uppercase tracking-wider ${
-                                      block.type === 'image'
-                                        ? 'border-white/50 bg-white/10 text-white font-bold'
-                                        : 'border-white/30 bg-white/[0.03] text-white/80'
-                                    }`}
-                                  >
-                                    {block.type === 'image' ? '사진 (PHOTO)' : '글 (TEXT)'}
-                                  </span>
-                                </div>
-
-                                <div className="flex items-center gap-1.5 font-mono text-[11px] flex-wrap">
-
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleMoveProductBlock(prod.id, blockIdx, 'up')
-                                    }
-                                    disabled={blockIdx === 0}
-                                    title="위 순서로 이동"
-                                    className="p-1 border border-white/25 hover:border-white disabled:opacity-30 text-white transition-colors"
-                                  >
-                                    <ArrowUp size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleMoveProductBlock(prod.id, blockIdx, 'down')
-                                    }
-                                    disabled={blockIdx === blocks.length - 1}
-                                    title="아래 순서로 이동"
-                                    className="p-1 border border-white/25 hover:border-white disabled:opacity-30 text-white transition-colors"
-                                  >
-                                    <ArrowDown size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleDeleteProductBlock(prod.id, blockIdx)
-                                    }
-                                    title="이 블록 삭제"
-                                    className="p-1 border border-red-500/40 text-red-400 hover:bg-red-950/60 transition-colors"
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
-                                </div>
-                              </div>
-
-                              {/* Block Content Editor */}
-                              {block.type === 'text' ? (
-                                <div>
-                                  <textarea
-                                    rows={4}
-                                    value={block.content}
-                                    onChange={(e) =>
-                                      handleUpdateProductBlock(prod.id, blockIdx, {
-                                        content: e.target.value,
-                                      })
-                                    }
-                                    placeholder="여기에 본문 글을 작성하세요. 엔터(줄바꿈)가 블로그 본문에 그대로 반영됩니다."
-                                    className="w-full bg-neutral-950 border border-white/30 focus:border-white p-3 text-white text-xs sm:text-sm font-sans resize-y leading-relaxed"
-                                  />
-                                </div>
-                              ) : (
-                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start font-mono text-xs">
-                                  {/* Left: Photo Preview + Caption directly underneath */}
-                                  <div className="sm:col-span-6 space-y-2">
-                                    <div className="relative aspect-[4/3] bg-neutral-900 border border-white/20 overflow-hidden">
-                                      {block.content ? (
-                                        <img
-                                          src={resolveAssetUrl(block.content)}
-                                          alt={block.caption || `본문 사진 #${blockIdx + 1}`}
-                                          className="w-full h-full object-cover"
-                                        />
-                                      ) : (
-                                        <div className="w-full h-full flex items-center justify-center text-white/30">
-                                          사진 없음
-                                        </div>
-                                      )}
-                                    </div>
-                                    <div>
-                                      <label className="block text-[10px] text-white/50 mb-1">
-                                        사진 아래 캡션 (선택사항 · 사진 바로 밑에 표시)
-                                      </label>
-                                      <input
-                                        type="text"
-                                        value={block.caption || ''}
-                                        onChange={(e) =>
-                                          handleUpdateProductBlock(prod.id, blockIdx, {
-                                            caption: e.target.value,
-                                          })
-                                        }
-                                        placeholder="예: 성분표 비교 / 1팩당 단백질 20g 함유"
-                                        className="w-full bg-neutral-950 border border-white/25 focus:border-white px-2.5 py-2 text-xs text-white font-sans text-center placeholder:text-white/30"
-                                      />
-                                    </div>
-                                  </div>
-
-                                  {/* Right: Upload & Direct URL */}
-                                  <div className="sm:col-span-6 space-y-2.5">
-                                    <label className="block w-full py-2.5 px-3 bg-white/10 hover:bg-white hover:text-black border border-white/30 text-center font-mono text-xs uppercase cursor-pointer transition-colors">
-                                      <span>
-                                        {uploadingField === blockFieldKey
-                                          ? '업로드 중...'
-                                          : '내 기기에서 이 사진 변경'}
-                                      </span>
-                                      <input
-                                        type="file"
-                                        accept="image/*"
-                                        className="sr-only"
-                                        onChange={(e) =>
-                                          handleFileUpload(
-                                            e,
-                                            (newUrl) =>
-                                              handleUpdateProductBlock(
-                                                prod.id,
-                                                blockIdx,
-                                                { content: newUrl }
-                                              ),
-                                            blockFieldKey
-                                          )
-                                        }
-                                      />
-                                    </label>
-
-                                    <div>
-                                      <label className="block text-[10px] text-white/40 mb-1">
-                                        이미지 경로 직접 입력 (선택)
-                                      </label>
-                                      <input
-                                        type="text"
-                                        value={block.content}
-                                        onChange={(e) =>
-                                          handleUpdateProductBlock(prod.id, blockIdx, {
-                                            content: e.target.value,
-                                          })
-                                        }
-                                        placeholder="/uploads/photo.jpg"
-                                        className="w-full bg-black border border-white/20 p-1.5 text-[10px] text-white/60"
-                                      />
-                                    </div>
-
-                                    <p className="text-[11px] font-sans text-white/40 leading-relaxed pt-1">
-                                      왼쪽 사진 바로 아래 입력한 캡션은 실제 블로그 글에서도 사진 밑에 동일한 위치로 표시됩니다.
-                                    </p>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {/* Bottom Quick Add Block Bar */}
-                      <div className="pt-2 flex items-center justify-center sm:justify-start gap-2.5 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => handleAddProductBlock(prod.id, 'text')}
-                          className="px-4 py-2.5 bg-white text-black hover:bg-white/90 font-mono text-xs font-bold tracking-[0.14em] uppercase transition-colors flex items-center gap-1.5 border border-white"
-                        >
-                          <Plus size={14} />
-                          <span>+ 본문 하단에 글(텍스트) 추가</span>
-                        </button>
-
-                        <label className="px-4 py-2.5 bg-white/10 hover:bg-white hover:text-black text-white font-mono text-xs font-bold tracking-[0.14em] uppercase cursor-pointer transition-colors flex items-center gap-1.5 border border-white/40">
-                          <Upload size={14} />
-                          <span>
-                            {uploadingField === `prod-add-block-img-bottom-${prod.id}`
-                              ? '사진 업로드 중...'
-                              : '+ 본문 하단에 사진 업로드 추가'}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="sr-only"
-                            onChange={(e) =>
-                              handleFileUpload(
-                                e,
-                                (newUrl) =>
-                                  handleAddProductBlock(prod.id, 'image', newUrl),
-                                `prod-add-block-img-bottom-${prod.id}`
-                              )
-                            }
-                          />
-                        </label>
-                      </div>
-                    </div>
+                    <BlogBlockListEditor
+                      idPrefix={`prod-${prod.id}`}
+                      blocks={blocks}
+                      description="블로그 글을 읽을 때 위에서 아래로 스크롤되는 순서 그대로 사진 블록과 글 블록을 배치하세요."
+                      captionPlaceholder="예: 성분표 비교 / 1팩당 단백질 20g 함유"
+                      uploadingField={uploadingField}
+                      onAddTextBlock={() => handleAddProductBlock(prod.id, 'text')}
+                      onUploadImageBlock={(e, fieldKey) =>
+                        handleFileUpload(
+                          e,
+                          (newUrl) => handleAddProductBlock(prod.id, 'image', newUrl),
+                          fieldKey
+                        )
+                      }
+                      onReplaceBlockImage={(e, blockIdx, fieldKey) =>
+                        handleFileUpload(
+                          e,
+                          (newUrl) =>
+                            handleUpdateProductBlock(prod.id, blockIdx, { content: newUrl }),
+                          fieldKey
+                        )
+                      }
+                      onUpdateBlock={(blockIdx, updates) =>
+                        handleUpdateProductBlock(prod.id, blockIdx, updates)
+                      }
+                      onMoveBlock={(blockIdx, direction) =>
+                        handleMoveProductBlock(prod.id, blockIdx, direction)
+                      }
+                      onDeleteBlock={(blockIdx) => handleDeleteProductBlock(prod.id, blockIdx)}
+                    />
                   </div>
                 );
               })}
