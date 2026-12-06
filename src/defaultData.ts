@@ -25,7 +25,7 @@ export const DEFAULT_JOIN_NOTICES: JoinNoticeItem[] = [
     "tag": "OPEN RECRUITMENT · JUL, 2027",
     "title": "2027 SEOUL DO-BUK MAIN CHALLENGE",
     "sub": "서울 최고봉 북한산과 도봉산 등반 (20km · +2,000m 누적고도)",
-    "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. \n원래는 불수사도북이 풀코스이긴 함.",
+    "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. \n지금 도전하세요.",
     "coursePhoto": "/images/activity_04_slide_1.jpg",
     "photoArchiveTag": "COURSE ARCHIVE",
     "photoTrailTag": "2027 SEOUL DO-BUK MAIN CHALLENGE · 20km",
@@ -96,7 +96,7 @@ export const DEFAULT_NAGA_DATA: NagaAppData = {
     "keyPoints": "서울 최고봉 북한산과 도봉산 등반",
     "gearRequired": "트레킹 기어, 물병, 헤드랜턴 (필수), 비상 보온 의류",
     "recoveryProtocol": "운동 중 전해질 음료 & 운동 후 수제 그릭요거트 제공",
-    "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. \n원래는 불수사도북이 풀코스이긴 함.",
+    "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
     "images": [
       "/images/activity_04_slide_1.jpg"
     ],
@@ -110,7 +110,7 @@ export const DEFAULT_NAGA_DATA: NagaAppData = {
       {
         "id": "act-04-block-txt-0",
         "type": "text",
-        "content": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. \n원래는 불수사도북이 풀코스이긴 함.",
+        "content": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
         "caption": ""
       }
     ]
