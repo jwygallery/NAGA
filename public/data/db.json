@@ -1,4 +1,15 @@
 {
+  "about": {
+    "title": "WHO WE ARE",
+    "blocks": [
+      {
+        "id": "about-block-txt-0",
+        "type": "text",
+        "content": "NAGA(National Alpine Guard Association)는 서울을 기반으로 아웃도어 활동과 리커버리 문화를 기록하고 실천하는 단체입니다.",
+        "caption": ""
+      }
+    ]
+  },
   "activities": [
     {
       "id": "act-04",

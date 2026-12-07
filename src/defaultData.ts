@@ -1,4 +1,4 @@
-import { NagaAppData, JoinNoticeItem, ProductItem, RecoveryContentBlock } from './types';
+import { NagaAppData, AboutPageData, JoinNoticeItem, ProductItem, RecoveryContentBlock } from './types';
 
 export function normalizeImageUrl(url: string | undefined | null): string {
   if (!url || typeof url !== 'string') return '';
@@ -17,6 +17,18 @@ export function normalizeImageUrl(url: string | undefined | null): string {
   }
   return trimmed;
 }
+
+export const DEFAULT_ABOUT: AboutPageData = {
+  "title": "WHO WE ARE",
+  "blocks": [
+    {
+      "id": "about-block-txt-0",
+      "type": "text",
+      "content": "NAGA(National Alpine Guard Association)는 서울을 기반으로 아웃도어 활동과 리커버리 문화를 기록하고 실천하는 단체입니다.",
+      "caption": ""
+    }
+  ]
+};
 
 export const DEFAULT_JOIN_NOTICES: JoinNoticeItem[] = [
   {
@@ -84,6 +96,7 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
 ];
 
 export const DEFAULT_NAGA_DATA: NagaAppData = {
+  about: DEFAULT_ABOUT,
   activities: [
   {
     "id": "act-04",
@@ -139,6 +152,12 @@ export const DEFAULT_NAGA_DATA: NagaAppData = {
   joinNotices: DEFAULT_JOIN_NOTICES,
 };
 
+function normalizeBlockType(type: unknown): RecoveryContentBlock['type'] {
+  if (type === 'image') return 'image';
+  if (type === 'heading') return 'heading';
+  return 'text';
+}
+
 export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined): NagaAppData {
   if (!raw || typeof raw !== 'object') {
     return DEFAULT_NAGA_DATA;
@@ -179,6 +198,25 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
   const firstActive = joinNotices.find((n) => n.isActive) || joinNotices[0] || DEFAULT_JOIN_NOTICES[0];
 
+  const normalizedAbout: AboutPageData =
+    raw.about && typeof raw.about === 'object'
+      ? {
+          title: typeof raw.about.title === 'string' ? raw.about.title : DEFAULT_ABOUT.title,
+          blocks:
+            Array.isArray(raw.about.blocks) && raw.about.blocks.length > 0
+              ? raw.about.blocks.map((b, bIdx) => {
+                  const blockType = normalizeBlockType(b.type);
+                  return {
+                    id: b.id || `about-block-${bIdx}`,
+                    type: blockType,
+                    content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+                    caption: b.caption ?? '',
+                  };
+                })
+              : DEFAULT_ABOUT.blocks,
+        }
+      : DEFAULT_ABOUT;
+
   const normalizedProducts: ProductItem[] =
     Array.isArray(raw.products) && raw.products.length > 0
       ? raw.products.map((prod, idx) => {
@@ -206,12 +244,15 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
           let resolvedBlocks: RecoveryContentBlock[];
           if (Array.isArray(prod.blocks) && prod.blocks.length > 0) {
-            resolvedBlocks = prod.blocks.map((b, bIdx) => ({
-              id: b.id || `${prod.id || 'prod'}-block-${bIdx}`,
-              type: b.type === 'image' ? 'image' : 'text',
-              content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-              caption: b.caption ?? '',
-            }));
+            resolvedBlocks = prod.blocks.map((b, bIdx) => {
+              const blockType = normalizeBlockType(b.type);
+              return {
+                id: b.id || `${prod.id || 'prod'}-block-${bIdx}`,
+                type: blockType,
+                content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+                caption: b.caption ?? '',
+              };
+            });
           } else {
             resolvedBlocks = [];
             if (resolvedImages[0]) {
@@ -259,12 +300,15 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
           let resolvedBlocks: RecoveryContentBlock[];
           if (Array.isArray(act.blocks) && act.blocks.length > 0) {
-            resolvedBlocks = act.blocks.map((b, bIdx) => ({
-              id: b.id || `${act.id || 'act'}-block-${bIdx}`,
-              type: b.type === 'image' ? 'image' : 'text',
-              content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-              caption: b.caption ?? '',
-            }));
+            resolvedBlocks = act.blocks.map((b, bIdx) => {
+              const blockType = normalizeBlockType(b.type);
+              return {
+                id: b.id || `${act.id || 'act'}-block-${bIdx}`,
+                type: blockType,
+                content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+                caption: b.caption ?? '',
+              };
+            });
           } else {
             resolvedBlocks = [];
             if (normalizedImages[0]) {
@@ -311,6 +355,7 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
       : DEFAULT_NAGA_DATA.heroSlides;
 
   return {
+    about: normalizedAbout,
     activities: normalizedActivities,
     heroSlides: normalizedHeroSlides,
     products: normalizedProducts,

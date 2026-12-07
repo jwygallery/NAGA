@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Upload, ArrowUp, ArrowDown, Trash2 } from 'lucide-react';
+import { Plus, Upload, ArrowUp, ArrowDown, Trash2, Heading2 } from 'lucide-react';
 import { RecoveryContentBlock } from '../types';
 import { resolveAssetUrl } from '../githubDirect';
 
@@ -9,6 +9,7 @@ interface BlogBlockListEditorProps {
   description: string;
   captionPlaceholder: string;
   uploadingField: string | null;
+  onAddHeadingBlock: () => void;
   onAddTextBlock: () => void;
   onUploadImageBlock: (e: React.ChangeEvent<HTMLInputElement>, fieldKey: string) => void;
   onReplaceBlockImage: (
@@ -27,6 +28,7 @@ export function BlogBlockListEditor({
   description,
   captionPlaceholder,
   uploadingField,
+  onAddHeadingBlock,
   onAddTextBlock,
   onUploadImageBlock,
   onReplaceBlockImage,
@@ -42,7 +44,7 @@ export function BlogBlockListEditor({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/15 pb-3">
         <div>
           <span className="font-mono text-xs font-bold tracking-[0.18em] text-white uppercase block">
-            2. 본문 구성 (BODY · 사진과 글을 원하는 순서대로 배치)
+            본문 구성 (BODY · 소제목 · 글 · 사진을 원하는 순서대로 배치)
           </span>
           <p className="text-[11px] font-mono text-white/45 mt-0.5">{description}</p>
         </div>
@@ -50,17 +52,26 @@ export function BlogBlockListEditor({
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
+            onClick={onAddHeadingBlock}
+            className="px-3 py-2 bg-white/15 hover:bg-white hover:text-black text-white font-mono text-[11px] font-bold tracking-[0.12em] uppercase transition-colors flex items-center gap-1.5 border border-white/50"
+          >
+            <Heading2 size={13} />
+            <span>+ 소제목 추가</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onAddTextBlock}
             className="px-3 py-2 bg-white text-black hover:bg-white/90 font-mono text-[11px] font-bold tracking-[0.12em] uppercase transition-colors flex items-center gap-1.5 border border-white"
           >
             <Plus size={13} />
-            <span>+ 글(텍스트) 블록 추가</span>
+            <span>+ 글(텍스트) 추가</span>
           </button>
 
           <label className="px-3 py-2 bg-white/10 hover:bg-white hover:text-black text-white font-mono text-[11px] font-bold tracking-[0.12em] uppercase cursor-pointer transition-colors flex items-center gap-1.5 border border-white/40">
             <Upload size={13} />
             <span>
-              {uploadingField === topUploadField ? '사진 업로드 중...' : '+ 사진 업로드로 블록 추가'}
+              {uploadingField === topUploadField ? '사진 업로드 중...' : '+ 사진 업로드 추가'}
             </span>
             <input
               type="file"
@@ -76,6 +87,19 @@ export function BlogBlockListEditor({
       <div className="space-y-4">
         {blocks.map((block, blockIdx) => {
           const blockFieldKey = `${idPrefix}-block-${blockIdx}`;
+          const badgeStyle =
+            block.type === 'heading'
+              ? 'border-white bg-white text-black font-bold'
+              : block.type === 'image'
+              ? 'border-white/50 bg-white/10 text-white font-bold'
+              : 'border-white/30 bg-white/[0.03] text-white/80';
+          const badgeLabel =
+            block.type === 'heading'
+              ? '소제목 (SUBHEADING)'
+              : block.type === 'image'
+              ? '사진 (PHOTO)'
+              : '글 (TEXT)';
+
           return (
             <div key={block.id || blockIdx} className="border border-white/25 bg-black p-3.5 sm:p-4 space-y-3">
               {/* Block Top Bar */}
@@ -84,14 +108,8 @@ export function BlogBlockListEditor({
                   <span className="font-mono text-[11px] font-bold text-white/80 tracking-[0.15em] tabular-nums">
                     #{String(blockIdx + 1).padStart(2, '0')}
                   </span>
-                  <span
-                    className={`font-mono text-[10px] px-2 py-0.5 border uppercase tracking-wider ${
-                      block.type === 'image'
-                        ? 'border-white/50 bg-white/10 text-white font-bold'
-                        : 'border-white/30 bg-white/[0.03] text-white/80'
-                    }`}
-                  >
-                    {block.type === 'image' ? '사진 (PHOTO)' : '글 (TEXT)'}
+                  <span className={`font-mono text-[10px] px-2 py-0.5 border uppercase tracking-wider ${badgeStyle}`}>
+                    {badgeLabel}
                   </span>
                 </div>
 
@@ -126,7 +144,17 @@ export function BlogBlockListEditor({
               </div>
 
               {/* Block Content Editor */}
-              {block.type === 'text' ? (
+              {block.type === 'heading' ? (
+                <div>
+                  <input
+                    type="text"
+                    value={block.content}
+                    onChange={(e) => onUpdateBlock(blockIdx, { content: e.target.value })}
+                    placeholder="본문 중간에 들어갈 소제목을 입력하세요"
+                    className="w-full bg-neutral-950 border border-white/35 focus:border-white px-3 py-2.5 text-white text-sm sm:text-base font-syne font-bold placeholder:font-sans placeholder:font-normal placeholder:text-white/30"
+                  />
+                </div>
+              ) : block.type === 'text' ? (
                 <div>
                   <textarea
                     rows={4}
@@ -211,11 +239,20 @@ export function BlogBlockListEditor({
       <div className="pt-2 flex items-center justify-center sm:justify-start gap-2.5 flex-wrap">
         <button
           type="button"
+          onClick={onAddHeadingBlock}
+          className="px-4 py-2.5 bg-white/15 hover:bg-white hover:text-black text-white font-mono text-xs font-bold tracking-[0.14em] uppercase transition-colors flex items-center gap-1.5 border border-white/50"
+        >
+          <Heading2 size={14} />
+          <span>+ 하단에 소제목 추가</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onAddTextBlock}
           className="px-4 py-2.5 bg-white text-black hover:bg-white/90 font-mono text-xs font-bold tracking-[0.14em] uppercase transition-colors flex items-center gap-1.5 border border-white"
         >
           <Plus size={14} />
-          <span>+ 본문 하단에 글(텍스트) 추가</span>
+          <span>+ 하단에 글(텍스트) 추가</span>
         </button>
 
         <label className="px-4 py-2.5 bg-white/10 hover:bg-white hover:text-black text-white font-mono text-xs font-bold tracking-[0.14em] uppercase cursor-pointer transition-colors flex items-center gap-1.5 border border-white/40">
@@ -223,7 +260,7 @@ export function BlogBlockListEditor({
           <span>
             {uploadingField === bottomUploadField
               ? '사진 업로드 중...'
-              : '+ 본문 하단에 사진 업로드 추가'}
+              : '+ 하단에 사진 업로드 추가'}
           </span>
           <input
             type="file"

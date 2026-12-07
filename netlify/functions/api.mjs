@@ -149,6 +149,26 @@ function getHeaders(token) {
   return headers;
 }
 
+const SAFE_UPLOAD_FILENAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$/;
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+const ALLOWED_UPLOAD_MIME_EXT = {
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+};
+
+function isSafeUploadFilename(filename) {
+  return Boolean(
+    filename &&
+      SAFE_UPLOAD_FILENAME_RE.test(filename) &&
+      !filename.includes('..') &&
+      !filename.includes('/') &&
+      !filename.includes('\\')
+  );
+}
+
 function getMimeTypeFromFilename(filename) {
   const lower = (filename || '').toLowerCase();
   if (lower.endsWith('.png')) return 'image/png';
@@ -176,9 +196,31 @@ function normalizeImageUrl(url) {
   return trimmed;
 }
 
+function normalizeBlockType(type) {
+  if (type === 'image') return 'image';
+  if (type === 'heading') return 'heading';
+  return 'text';
+}
+
 function sanitizePayloadUrls(data) {
   if (!data || typeof data !== 'object') return data;
   const copy = JSON.parse(JSON.stringify(data));
+  if (copy.about && typeof copy.about === 'object') {
+    copy.about = {
+      title: typeof copy.about.title === 'string' ? copy.about.title : '',
+      blocks: Array.isArray(copy.about.blocks)
+        ? copy.about.blocks.map((b, bIdx) => {
+            const blockType = normalizeBlockType(b.type);
+            return {
+              id: b.id || `about-block-${bIdx}`,
+              type: blockType,
+              content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+              caption: b.caption ?? '',
+            };
+          })
+        : [],
+    };
+  }
   if (Array.isArray(copy.heroSlides)) {
     copy.heroSlides = copy.heroSlides.map((s) => ({
       ...s,
@@ -190,12 +232,15 @@ function sanitizePayloadUrls(data) {
       ...a,
       images: Array.isArray(a.images) ? a.images.map((img) => normalizeImageUrl(img)).filter(Boolean) : [],
       blocks: Array.isArray(a.blocks)
-        ? a.blocks.map((b, bIdx) => ({
-            id: b.id || `${a.id || 'act'}-block-${bIdx}`,
-            type: b.type === 'image' ? 'image' : 'text',
-            content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-            caption: b.caption ?? '',
-          }))
+        ? a.blocks.map((b, bIdx) => {
+            const blockType = normalizeBlockType(b.type);
+            return {
+              id: b.id || `${a.id || 'act'}-block-${bIdx}`,
+              type: blockType,
+              content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+              caption: b.caption ?? '',
+            };
+          })
         : undefined,
     }));
   }
@@ -207,12 +252,15 @@ function sanitizePayloadUrls(data) {
       image: normalizeImageUrl(p.image),
       images: Array.isArray(p.images) ? p.images.map((img) => normalizeImageUrl(img)).filter(Boolean) : [],
       blocks: Array.isArray(p.blocks)
-        ? p.blocks.map((b, bIdx) => ({
-            id: b.id || `${p.id || 'prod'}-block-${bIdx}`,
-            type: b.type === 'image' ? 'image' : 'text',
-            content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-            caption: b.caption ?? '',
-          }))
+        ? p.blocks.map((b, bIdx) => {
+            const blockType = normalizeBlockType(b.type);
+            return {
+              id: b.id || `${p.id || 'prod'}-block-${bIdx}`,
+              type: blockType,
+              content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+              caption: b.caption ?? '',
+            };
+          })
         : undefined,
     }));
   }
@@ -229,12 +277,31 @@ function sanitizePayloadUrls(data) {
 }
 
 function generateDefaultDataTsContent(data) {
+  const defaultAboutFallback = {
+    title: 'NATIONAL ALPINE GUARD ASSOCIATION',
+    blocks: [
+      {
+        id: 'about-block-heading-0',
+        type: 'heading',
+        content: 'WHO WE ARE',
+        caption: '',
+      },
+      {
+        id: 'about-block-txt-0',
+        type: 'text',
+        content:
+          'NAGA(National Alpine Guard Association)는 서울을 기반으로 산악 트레일 활동과 필드 리커버리 문화를 기록하고 실천하는 아웃도어 크루입니다.',
+        caption: '',
+      },
+    ],
+  };
+  const aboutJson = JSON.stringify(data.about || defaultAboutFallback, null, 2);
   const joinNoticesJson = JSON.stringify(data.joinNotices || [data.joinNotice], null, 2);
   const productsJson = JSON.stringify(data.products || [], null, 2);
   const activitiesJson = JSON.stringify(data.activities || [], null, 2);
   const heroSlidesJson = JSON.stringify(data.heroSlides || [], null, 2);
 
-  return `import { NagaAppData, JoinNoticeItem, ProductItem, RecoveryContentBlock } from './types';
+  return `import { NagaAppData, AboutPageData, JoinNoticeItem, ProductItem, RecoveryContentBlock } from './types';
 
 export function normalizeImageUrl(url: string | undefined | null): string {
   if (!url || typeof url !== 'string') return '';
@@ -254,17 +321,26 @@ export function normalizeImageUrl(url: string | undefined | null): string {
   return trimmed;
 }
 
+export const DEFAULT_ABOUT: AboutPageData = ${aboutJson};
+
 export const DEFAULT_JOIN_NOTICES: JoinNoticeItem[] = ${joinNoticesJson};
 
 export const DEFAULT_PRODUCTS: ProductItem[] = ${productsJson};
 
 export const DEFAULT_NAGA_DATA: NagaAppData = {
+  about: DEFAULT_ABOUT,
   activities: ${activitiesJson},
   heroSlides: ${heroSlidesJson},
   products: DEFAULT_PRODUCTS,
   joinNotice: DEFAULT_JOIN_NOTICES[0],
   joinNotices: DEFAULT_JOIN_NOTICES,
 };
+
+function normalizeBlockType(type: unknown): RecoveryContentBlock['type'] {
+  if (type === 'image') return 'image';
+  if (type === 'heading') return 'heading';
+  return 'text';
+}
 
 export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined): NagaAppData {
   if (!raw || typeof raw !== 'object') {
@@ -306,6 +382,25 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
   const firstActive = joinNotices.find((n) => n.isActive) || joinNotices[0] || DEFAULT_JOIN_NOTICES[0];
 
+  const normalizedAbout: AboutPageData =
+    raw.about && typeof raw.about === 'object'
+      ? {
+          title: typeof raw.about.title === 'string' ? raw.about.title : DEFAULT_ABOUT.title,
+          blocks:
+            Array.isArray(raw.about.blocks) && raw.about.blocks.length > 0
+              ? raw.about.blocks.map((b, bIdx) => {
+                  const blockType = normalizeBlockType(b.type);
+                  return {
+                    id: b.id || \`about-block-\${bIdx}\`,
+                    type: blockType,
+                    content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+                    caption: b.caption ?? '',
+                  };
+                })
+              : DEFAULT_ABOUT.blocks,
+        }
+      : DEFAULT_ABOUT;
+
   const normalizedProducts: ProductItem[] =
     Array.isArray(raw.products) && raw.products.length > 0
       ? raw.products.map((prod, idx) => {
@@ -333,12 +428,15 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
           let resolvedBlocks: RecoveryContentBlock[];
           if (Array.isArray(prod.blocks) && prod.blocks.length > 0) {
-            resolvedBlocks = prod.blocks.map((b, bIdx) => ({
-              id: b.id || \`\${prod.id || 'prod'}-block-\${bIdx}\`,
-              type: b.type === 'image' ? 'image' : 'text',
-              content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-              caption: b.caption ?? '',
-            }));
+            resolvedBlocks = prod.blocks.map((b, bIdx) => {
+              const blockType = normalizeBlockType(b.type);
+              return {
+                id: b.id || \`\${prod.id || 'prod'}-block-\${bIdx}\`,
+                type: blockType,
+                content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+                caption: b.caption ?? '',
+              };
+            });
           } else {
             resolvedBlocks = [];
             if (resolvedImages[0]) {
@@ -386,12 +484,15 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
           let resolvedBlocks: RecoveryContentBlock[];
           if (Array.isArray(act.blocks) && act.blocks.length > 0) {
-            resolvedBlocks = act.blocks.map((b, bIdx) => ({
-              id: b.id || \`\${act.id || 'act'}-block-\${bIdx}\`,
-              type: b.type === 'image' ? 'image' : 'text',
-              content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-              caption: b.caption ?? '',
-            }));
+            resolvedBlocks = act.blocks.map((b, bIdx) => {
+              const blockType = normalizeBlockType(b.type);
+              return {
+                id: b.id || \`\${act.id || 'act'}-block-\${bIdx}\`,
+                type: blockType,
+                content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+                caption: b.caption ?? '',
+              };
+            });
           } else {
             resolvedBlocks = [];
             if (normalizedImages[0]) {
@@ -438,6 +539,7 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
       : DEFAULT_NAGA_DATA.heroSlides;
 
   return {
+    about: normalizedAbout,
     activities: normalizedActivities,
     heroSlides: normalizedHeroSlides,
     products: normalizedProducts,
@@ -494,7 +596,11 @@ async function fetchBinaryFromGitHub(repoPath) {
     Accept: 'application/vnd.github.raw+json',
   };
 
-  const apiUrl = `https://api.github.com/repos/${repo}/contents/${repoPath}?ref=${encodeURIComponent(branch)}`;
+  const encodedPath = repoPath
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  const apiUrl = `https://api.github.com/repos/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`;
   const res = await fetch(apiUrl, { method: 'GET', headers });
   if (!res.ok) return null;
 
@@ -706,19 +812,30 @@ export const handler = async (event) => {
   // 0. Serve uploaded images directly from GitHub on /uploads/:filename
   if (route.startsWith('/uploads/') && method === 'GET') {
     const rawFilename = route.replace(/^\/uploads\//, '').split('/')[0];
-    const filename = decodeURIComponent(rawFilename || '');
-    if (!filename) {
+    let filename = '';
+    try {
+      filename = decodeURIComponent(rawFilename || '');
+    } catch {
+      return { statusCode: 400, body: 'Bad Request' };
+    }
+    if (!isSafeUploadFilename(filename)) {
       return { statusCode: 404, body: 'Not Found' };
     }
 
     const buffer = await fetchBinaryFromGitHub(`public/uploads/${filename}`);
     if (buffer && buffer.length > 0) {
+      const mimeType = getMimeTypeFromFilename(filename);
+      const responseHeaders = {
+        'Content-Type': mimeType,
+        'Cache-Control': 'public, max-age=31536000',
+        'X-Content-Type-Options': 'nosniff',
+      };
+      if (mimeType === 'image/svg+xml') {
+        responseHeaders['Content-Security-Policy'] = "default-src 'none'; sandbox";
+      }
       return {
         statusCode: 200,
-        headers: {
-          'Content-Type': getMimeTypeFromFilename(filename),
-          'Cache-Control': 'public, max-age=31536000',
-        },
+        headers: responseHeaders,
         body: buffer.toString('base64'),
         isBase64Encoded: true,
       };
@@ -772,8 +889,15 @@ export const handler = async (event) => {
     });
   }
 
-  // 2. GitHub Status
+  // 2. GitHub Status (Admin-only)
   if (route === '/github/status' && method === 'GET') {
+    if (!verifyNetlifyAuth(event)) {
+      return jsonResponse(401, {
+        success: false,
+        unauthorized: true,
+        message: '관리자 인증이 필요합니다.',
+      });
+    }
     const gh = getGitHubConfig();
     return jsonResponse(200, {
       success: true,
@@ -787,17 +911,11 @@ export const handler = async (event) => {
 
   // 3. Get Site Data from GitHub (bypasses CDN cache using latest commit SHA)
   if (route === '/data' && method === 'GET') {
-    const gh = getGitHubConfig();
     const remoteData = await fetchJsonFromGitHub('data/db.json');
     if (remoteData) {
       return jsonResponse(200, {
         success: true,
         data: remoteData,
-        github: {
-          configured: gh.canWrite,
-          repo: gh.repo || null,
-          branch: gh.branch,
-        },
       });
     }
     return jsonResponse(404, {
@@ -869,23 +987,36 @@ export const handler = async (event) => {
 
     let mimeType = 'image/jpeg';
     let base64Data = imageBase64;
-    const matches = imageBase64.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
+    const matches = imageBase64.match(/^data:([A-Za-z0-9.+/-]+);base64,(.+)$/);
     if (matches && matches.length === 3) {
-      mimeType = matches[1];
+      mimeType = matches[1].toLowerCase();
       base64Data = matches[2];
     }
 
-    let ext = '.jpg';
-    if (mimeType.includes('png')) ext = '.png';
-    else if (mimeType.includes('webp')) ext = '.webp';
-    else if (mimeType.includes('svg')) ext = '.svg';
-    else if (mimeType.includes('gif')) ext = '.gif';
+    const ext = ALLOWED_UPLOAD_MIME_EXT[mimeType];
+    if (!ext) {
+      return jsonResponse(400, {
+        success: false,
+        message: '지원하지 않는 이미지 형식입니다. JPG, PNG, WEBP, GIF 파일만 업로드할 수 있습니다.',
+      });
+    }
 
-    const safeBaseName = (filename || 'naga_asset')
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-      .replace(/\.[^/.]+$/, '');
+    const safeBaseName =
+      String(filename || 'naga_asset')
+        .replace(/\.[^/.]+$/, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 80) || 'naga_asset';
     const finalFilename = `${Date.now()}_${safeBaseName}${ext}`;
+    if (!isSafeUploadFilename(finalFilename)) {
+      return jsonResponse(400, { success: false, message: '잘못된 파일 이름입니다.' });
+    }
     const buffer = Buffer.from(base64Data, 'base64');
+    if (buffer.length === 0 || buffer.length > MAX_UPLOAD_BYTES) {
+      return jsonResponse(400, {
+        success: false,
+        message: '이미지 용량이 비어 있거나 최대 크기(15MB)를 초과했습니다.',
+      });
+    }
 
     const ghUpload = await upsertFileToGitHub(
       `public/uploads/${finalFilename}`,

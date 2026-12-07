@@ -16,9 +16,14 @@ export interface ActivityItem {
 
 export interface RecoveryContentBlock {
   id: string;
-  type: 'text' | 'image';
+  type: 'heading' | 'text' | 'image';
   content: string;
   caption?: string;
+}
+
+export interface AboutPageData {
+  title: string;
+  blocks: RecoveryContentBlock[];
 }
 
 export interface ProductItem {
@@ -61,6 +66,7 @@ export interface JoinNoticeItem extends JoinNoticeData {
 }
 
 export interface NagaAppData {
+  about?: AboutPageData;
   activities: ActivityItem[];
   heroSlides: HeroSlideItem[];
   products: ProductItem[];

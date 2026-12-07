@@ -1,4 +1,7 @@
 import { NagaAppData } from './types';
+import { cleanGitHubRepoInput, generateDefaultDataTsContent } from './dataTemplate';
+
+export { cleanGitHubRepoInput, generateDefaultDataTsContent };
 
 export interface GitHubDirectConfig {
   token: string;
@@ -8,6 +11,9 @@ export interface GitHubDirectConfig {
 
 const GITHUB_CONFIG_STORAGE_KEY = 'naga_github_direct_config';
 const UPLOAD_PREVIEW_SESSION_KEY = 'naga_upload_preview_cache';
+
+// Keep optional static-mode GitHub Personal Access Token strictly in JS memory (never persisted to localStorage)
+let inMemoryGitHubToken = '';
 
 // Runtime cache mapping `/uploads/<filename>` -> `data:image/jpeg;base64,...`
 // Keeps uploaded photos immediately visible on GitHub Pages before deployment rebuild completes
@@ -76,8 +82,16 @@ export function resolveAssetUrl(url: string | undefined | null): string {
     return cachedPreview;
   }
 
-  // Keep data, blob, and external HTTP(S) URLs unchanged
-  if (/^(data:|blob:|https?:\/\/)/i.test(trimmed)) {
+  // Block dangerous URI schemes (javascript:, vbscript:, non-raster data: URIs)
+  if (/^(javascript:|vbscript:)/i.test(trimmed)) {
+    return '';
+  }
+
+  // Allow only safe raster image Data URLs, blob URLs, and HTTP(S) URLs unchanged
+  if (/^data:/i.test(trimmed)) {
+    return /^data:image\/(jpeg|jpg|png|webp|gif);base64,/i.test(trimmed) ? trimmed : '';
+  }
+  if (/^(blob:|https?:\/\/)/i.test(trimmed)) {
     return trimmed;
   }
 
@@ -120,35 +134,28 @@ export function resolveAssetUrl(url: string | undefined | null): string {
   return normalizedPath;
 }
 
-export function cleanGitHubRepoInput(rawRepo: string): string {
-  let cleaned = (rawRepo || '')
-    .trim()
-    .replace(/^https?:\/\/github\.com\//i, '')
-    .replace(/\.git$/i, '')
-    .replace(/^\/+|\/+$/g, '');
-
-  if (/^iamcoolkorean\//i.test(cleaned)) {
-    cleaned = cleaned.replace(/^iamcoolkorean\//i, 'jwygallery/');
-  }
-  return cleaned;
-}
-
 export function getGitHubDirectConfig(): GitHubDirectConfig {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = window.localStorage.getItem(GITHUB_CONFIG_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<GitHubDirectConfig>;
+        const repo = cleanGitHubRepoInput(parsed.repo || 'jwygallery/NAGA') || 'jwygallery/NAGA';
+        const branch = (parsed.branch || 'main').trim() || 'main';
+        // Scrub any legacy token field previously stored in localStorage
+        if (parsed.token) {
+          window.localStorage.setItem(GITHUB_CONFIG_STORAGE_KEY, JSON.stringify({ repo, branch }));
+        }
         return {
-          token: (parsed.token || '').trim(),
-          repo: cleanGitHubRepoInput(parsed.repo || 'jwygallery/NAGA') || 'jwygallery/NAGA',
-          branch: (parsed.branch || 'main').trim() || 'main',
+          token: inMemoryGitHubToken,
+          repo,
+          branch,
         };
       }
     }
   } catch {}
   return {
-    token: '',
+    token: inMemoryGitHubToken,
     repo: 'jwygallery/NAGA',
     branch: 'main',
   };
@@ -160,15 +167,21 @@ export function saveGitHubDirectConfig(config: GitHubDirectConfig): GitHubDirect
     repo: cleanGitHubRepoInput(config.repo || 'jwygallery/NAGA') || 'jwygallery/NAGA',
     branch: (config.branch || 'main').trim() || 'main',
   };
+  inMemoryGitHubToken = normalized.token;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(GITHUB_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
+      // Persist only non-sensitive repo/branch metadata; never write tokens to localStorage
+      window.localStorage.setItem(
+        GITHUB_CONFIG_STORAGE_KEY,
+        JSON.stringify({ repo: normalized.repo, branch: normalized.branch })
+      );
     }
   } catch {}
   return normalized;
 }
 
 export function clearGitHubDirectConfig(): void {
+  inMemoryGitHubToken = '';
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(GITHUB_CONFIG_STORAGE_KEY);
@@ -287,17 +300,26 @@ export async function uploadImageViaGitHubDirect(
 
   let mimeType = 'image/jpeg';
   let base64Content = dataUrl;
-  const match = dataUrl.match(/^data:([A-Za-z0-9-+/]+);base64,(.+)$/);
+  const match = dataUrl.match(/^data:([A-Za-z0-9.+/-]+);base64,(.+)$/);
   if (match && match.length === 3) {
-    mimeType = match[1];
+    mimeType = match[1].toLowerCase();
     base64Content = match[2];
   }
 
-  let ext = '.jpg';
-  if (mimeType.includes('png')) ext = '.png';
-  else if (mimeType.includes('webp')) ext = '.webp';
-  else if (mimeType.includes('svg')) ext = '.svg';
-  else if (mimeType.includes('gif')) ext = '.gif';
+  const allowedMimeExt: Record<string, string> = {
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/png': '.png',
+    'image/webp': '.webp',
+    'image/gif': '.gif',
+  };
+  const ext = allowedMimeExt[mimeType];
+  if (!ext) {
+    return {
+      ok: false,
+      message: '지원하지 않는 이미지 형식입니다. JPG, PNG, WEBP, GIF 파일만 업로드할 수 있습니다.',
+    };
+  }
 
   const safeBaseName =
     (originalFilename || 'naga_asset')
@@ -357,226 +379,6 @@ export async function uploadImageViaGitHubDirect(
       message: err instanceof Error ? err.message : 'GitHub 사진 업로드 중 오류가 발생했습니다.',
     };
   }
-}
-
-export function generateDefaultDataTsContent(data: NagaAppData): string {
-  const joinNoticesJson = JSON.stringify(data.joinNotices || [data.joinNotice], null, 2);
-  const productsJson = JSON.stringify(data.products || [], null, 2);
-  const activitiesJson = JSON.stringify(data.activities || [], null, 2);
-  const heroSlidesJson = JSON.stringify(data.heroSlides || [], null, 2);
-
-  return `import { NagaAppData, JoinNoticeItem, ProductItem, RecoveryContentBlock } from './types';
-
-export function normalizeImageUrl(url: string | undefined | null): string {
-  if (!url || typeof url !== 'string') return '';
-  const trimmed = url.trim();
-  const ghRawMatch = trimmed.match(
-    /^https?:\\/\\/raw\\.githubusercontent\\.com\\/[^/]+\\/[^/]+\\/[^/]+\\/(?:public\\/)?uploads\\/([^?#]+)(?:\\?.*)?$/i
-  );
-  if (ghRawMatch && ghRawMatch[1]) {
-    return \`/uploads/\${decodeURIComponent(ghRawMatch[1])}\`;
-  }
-  const ghBlobMatch = trimmed.match(
-    /^https?:\\/\\/github\\.com\\/[^/]+\\/[^/]+\\/(?:raw|blob)\\/[^/]+\\/(?:public\\/)?uploads\\/([^?#]+)(?:\\?.*)?$/i
-  );
-  if (ghBlobMatch && ghBlobMatch[1]) {
-    return \`/uploads/\${decodeURIComponent(ghBlobMatch[1])}\`;
-  }
-  return trimmed;
-}
-
-export const DEFAULT_JOIN_NOTICES: JoinNoticeItem[] = ${joinNoticesJson};
-
-export const DEFAULT_PRODUCTS: ProductItem[] = ${productsJson};
-
-export const DEFAULT_NAGA_DATA: NagaAppData = {
-  activities: ${activitiesJson},
-  heroSlides: ${heroSlidesJson},
-  products: DEFAULT_PRODUCTS,
-  joinNotice: DEFAULT_JOIN_NOTICES[0],
-  joinNotices: DEFAULT_JOIN_NOTICES,
-};
-
-export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined): NagaAppData {
-  if (!raw || typeof raw !== 'object') {
-    return DEFAULT_NAGA_DATA;
-  }
-
-  let joinNotices: JoinNoticeItem[] = [];
-
-  if (Array.isArray(raw.joinNotices) && raw.joinNotices.length > 0) {
-    joinNotices = raw.joinNotices.map((item, idx) => ({
-      id: item.id || \`join-session-\${idx + 1}\`,
-      isActive: item.isActive !== undefined ? item.isActive : true,
-      tag: item.tag ?? 'UPCOMING EXPEDITION',
-      title: item.title ?? 'NAGA EXPEDITION',
-      sub: item.sub ?? '',
-      description: item.description ?? '',
-      coursePhoto: normalizeImageUrl(item.coursePhoto) || '/images/activity_taebaek_slide_1.jpg',
-      photoArchiveTag: item.photoArchiveTag ?? 'EXPEDITION ARCHIVE',
-      photoTrailTag: item.photoTrailTag ?? 'TRAIL ARCHIVE',
-      targetSession: item.targetSession ?? item.title ?? 'NAGA EXPEDITION',
-    }));
-  } else if (raw.joinNotice && typeof raw.joinNotice === 'object') {
-    const primaryFromLegacy: JoinNoticeItem = {
-      id: raw.joinNotice.id || 'join-session-taebaek',
-      isActive: true,
-      tag: raw.joinNotice.tag ?? DEFAULT_JOIN_NOTICES[0].tag,
-      title: raw.joinNotice.title ?? DEFAULT_JOIN_NOTICES[0].title,
-      sub: raw.joinNotice.sub ?? DEFAULT_JOIN_NOTICES[0].sub,
-      description: raw.joinNotice.description ?? DEFAULT_JOIN_NOTICES[0].description,
-      coursePhoto: normalizeImageUrl(raw.joinNotice.coursePhoto) || DEFAULT_JOIN_NOTICES[0].coursePhoto,
-      photoArchiveTag: raw.joinNotice.photoArchiveTag ?? DEFAULT_JOIN_NOTICES[0].photoArchiveTag,
-      photoTrailTag: raw.joinNotice.photoTrailTag ?? DEFAULT_JOIN_NOTICES[0].photoTrailTag,
-      targetSession: raw.joinNotice.targetSession ?? DEFAULT_JOIN_NOTICES[0].targetSession,
-    };
-    joinNotices = [primaryFromLegacy, ...DEFAULT_JOIN_NOTICES.slice(1)];
-  } else {
-    joinNotices = DEFAULT_JOIN_NOTICES;
-  }
-
-  const firstActive = joinNotices.find((n) => n.isActive) || joinNotices[0] || DEFAULT_JOIN_NOTICES[0];
-
-  const normalizedProducts: ProductItem[] =
-    Array.isArray(raw.products) && raw.products.length > 0
-      ? raw.products.map((prod, idx) => {
-          const fallbackDefault =
-            DEFAULT_PRODUCTS.find((dp) => dp.id === prod.id) || DEFAULT_PRODUCTS[idx] || DEFAULT_PRODUCTS[0];
-          const rawImages =
-            Array.isArray(prod.images) && prod.images.length > 0
-              ? prod.images.map((img) => normalizeImageUrl(img)).filter(Boolean)
-              : undefined;
-          const mainImage = normalizeImageUrl(prod.image) || fallbackDefault.image;
-          const resolvedSubtitle =
-            prod.subtitle !== undefined
-              ? prod.subtitle
-              : prod.usage || prod.category || '';
-          const resolvedDetail =
-            prod.detailDescription !== undefined
-              ? prod.detailDescription
-              : fallbackDefault?.detailDescription || prod.usage || '';
-          const resolvedImages =
-            rawImages && rawImages.length > 0
-              ? rawImages
-              : fallbackDefault && fallbackDefault.id === prod.id && fallbackDefault.images
-              ? [mainImage, ...fallbackDefault.images.slice(1).map((img) => normalizeImageUrl(img))]
-              : [mainImage];
-
-          let resolvedBlocks: RecoveryContentBlock[];
-          if (Array.isArray(prod.blocks) && prod.blocks.length > 0) {
-            resolvedBlocks = prod.blocks.map((b, bIdx) => ({
-              id: b.id || \`\${prod.id || 'prod'}-block-\${bIdx}\`,
-              type: b.type === 'image' ? 'image' : 'text',
-              content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-              caption: b.caption ?? '',
-            }));
-          } else {
-            resolvedBlocks = [];
-            if (resolvedImages[0]) {
-              resolvedBlocks.push({
-                id: \`\${prod.id || 'prod'}-block-img-0\`,
-                type: 'image',
-                content: resolvedImages[0],
-              });
-            }
-            if (resolvedDetail.trim()) {
-              resolvedBlocks.push({
-                id: \`\${prod.id || 'prod'}-block-txt-0\`,
-                type: 'text',
-                content: resolvedDetail,
-              });
-            }
-            for (let i = 1; i < resolvedImages.length; i++) {
-              resolvedBlocks.push({
-                id: \`\${prod.id || 'prod'}-block-img-\${i}\`,
-                type: 'image',
-                content: resolvedImages[i],
-              });
-            }
-          }
-
-          return {
-            ...prod,
-            subtitle: resolvedSubtitle,
-            usage: resolvedSubtitle,
-            image: mainImage,
-            detailDescription: resolvedDetail,
-            images: resolvedImages,
-            blocks: resolvedBlocks,
-          };
-        })
-      : DEFAULT_PRODUCTS;
-
-  const normalizedActivities =
-    Array.isArray(raw.activities) && raw.activities.length > 0
-      ? raw.activities.map((act) => {
-          const normalizedImages = Array.isArray(act.images)
-            ? act.images.map((img) => normalizeImageUrl(img)).filter(Boolean)
-            : [];
-          const resolvedDescription = act.description ?? '';
-
-          let resolvedBlocks: RecoveryContentBlock[];
-          if (Array.isArray(act.blocks) && act.blocks.length > 0) {
-            resolvedBlocks = act.blocks.map((b, bIdx) => ({
-              id: b.id || \`\${act.id || 'act'}-block-\${bIdx}\`,
-              type: b.type === 'image' ? 'image' : 'text',
-              content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-              caption: b.caption ?? '',
-            }));
-          } else {
-            resolvedBlocks = [];
-            if (normalizedImages[0]) {
-              resolvedBlocks.push({
-                id: \`\${act.id || 'act'}-block-img-0\`,
-                type: 'image',
-                content: normalizedImages[0],
-                caption: '',
-              });
-            }
-            if (resolvedDescription.trim()) {
-              resolvedBlocks.push({
-                id: \`\${act.id || 'act'}-block-txt-0\`,
-                type: 'text',
-                content: resolvedDescription,
-                caption: '',
-              });
-            }
-            for (let i = 1; i < normalizedImages.length; i++) {
-              resolvedBlocks.push({
-                id: \`\${act.id || 'act'}-block-img-\${i}\`,
-                type: 'image',
-                content: normalizedImages[i],
-                caption: '',
-              });
-            }
-          }
-
-          return {
-            ...act,
-            description: resolvedDescription,
-            images: normalizedImages,
-            blocks: resolvedBlocks,
-          };
-        })
-      : DEFAULT_NAGA_DATA.activities;
-
-  const normalizedHeroSlides =
-    Array.isArray(raw.heroSlides) && raw.heroSlides.length > 0
-      ? raw.heroSlides.map((slide) => ({
-          ...slide,
-          image: normalizeImageUrl(slide.image),
-        }))
-      : DEFAULT_NAGA_DATA.heroSlides;
-
-  return {
-    activities: normalizedActivities,
-    heroSlides: normalizedHeroSlides,
-    products: normalizedProducts,
-    joinNotice: firstActive,
-    joinNotices,
-  };
-}
-`;
 }
 
 /**

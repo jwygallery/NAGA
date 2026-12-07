@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useId, useRef, useCallback } from 'react';
 import { ChevronLeft, ChevronRight, ArrowLeft, ArrowRight, Check, Edit2 } from 'lucide-react';
-import { IMAGE_REGISTRY } from './imageRegistry';
-import { DEFAULT_NAGA_DATA, DEFAULT_JOIN_NOTICES, normalizeNagaData } from './defaultData';
-import { ActivityItem, ProductItem, HeroSlideItem, JoinNoticeData, JoinNoticeItem, NagaAppData } from './types';
+import { DEFAULT_ABOUT, DEFAULT_NAGA_DATA, DEFAULT_JOIN_NOTICES, normalizeNagaData } from './defaultData';
+import { AboutPageData, ActivityItem, ProductItem, JoinNoticeItem, NagaAppData, RecoveryContentBlock } from './types';
+import { buildFallbackBlocks } from './dataTemplate';
 import { AdminLoginModal } from './components/AdminLoginModal';
-import { AdminConsoleModal, SaveDataResult } from './components/AdminConsoleModal';
+import { AdminConsoleModal, AdminTab, SaveDataResult } from './components/AdminConsoleModal';
 import {
   resolveAssetUrl,
   resolveApiUrl,
@@ -14,7 +14,7 @@ import {
 } from './githubDirect';
 
 // View type definition for SPA View Swap
-type ViewMode = 'home' | 'activities' | 'recovery' | 'join';
+type ViewMode = 'home' | 'about' | 'activities' | 'recovery' | 'join';
 
 interface ParsedHashRoute {
   view: ViewMode;
@@ -43,6 +43,9 @@ function parseHashRoute(rawHash: string): ParsedHashRoute {
   const section = (segments[0] || '').toLowerCase();
   const itemId = segments[1] || null;
 
+  if (section === 'about') {
+    return { view: 'about', activityId: null, productId: null, joinSessionId: null };
+  }
   if (section === 'activities') {
     return { view: 'activities', activityId: itemId, productId: null, joinSessionId: null };
   }
@@ -61,48 +64,14 @@ function normalizeHashTarget(hash: string): string {
   return hash.startsWith('#') ? hash : `#${hash}`;
 }
 
-function BrandLogo() {
-  const [candidateIndex, setCandidateIndex] = useState(0);
-  const candidates = IMAGE_REGISTRY.logo.candidates;
-
-  return (
-    <div className="w-10 h-10 bg-black border border-white/30 flex items-center justify-center p-1 group-hover:border-white transition-colors overflow-hidden">
-      {candidateIndex < candidates.length ? (
-        <img
-          src={resolveAssetUrl(candidates[candidateIndex])}
-          alt="NAGA Logo"
-          className="w-full h-full object-contain"
-          onError={() => setCandidateIndex((prev) => prev + 1)}
-        />
-      ) : (
-        <svg viewBox="0 0 500 500" className="w-full h-full" fill="none">
-          <polyline
-            points="158,248 200,188 214,208 255,134 332,248"
-            stroke="#ffffff"
-            strokeWidth="16"
-            strokeLinecap="square"
-            strokeLinejoin="miter"
-          />
-          <path d="M 84,364 L 84,280 L 146,364 L 146,280" stroke="#ffffff" strokeWidth="13" />
-          <path d="M 168,364 L 205,280 L 242,364" stroke="#ffffff" strokeWidth="13" />
-          <path
-            d="M 322,304 C 314,286 298,280 282,280 C 258,280 244,298 244,322 C 244,346 258,364 282,364 C 308,364 322,348 322,326 L 292,326"
-            stroke="#ffffff"
-            strokeWidth="13"
-          />
-          <path d="M 345,364 L 382,280 L 419,364" stroke="#ffffff" strokeWidth="13" />
-        </svg>
-      )}
-    </div>
-  );
-}
-
 interface SubViewFooterProps {
   isAdminLoggedIn: boolean;
   onAdminClick: () => void;
 }
 
 function SubViewFooter({ isAdminLoggedIn, onAdminClick }: SubViewFooterProps) {
+  const currentYear = new Date().getFullYear();
+
   return (
     <footer className="mt-auto pt-10 sm:pt-12">
       <div className="pt-6 border-t border-white/20 text-xs font-mono tracking-[0.14em] sm:tracking-[0.18em] text-white/50 flex flex-col sm:flex-row justify-between gap-2">
@@ -117,9 +86,68 @@ function SubViewFooter({ isAdminLoggedIn, onAdminClick }: SubViewFooterProps) {
             {isAdminLoggedIn ? '[CONSOLE]' : '[ADMIN]'}
           </button>
         </div>
-        <div>© 2024 NAGA™. ALL RIGHTS RESERVED.</div>
+        <div>© {currentYear} NAGA™. ALL RIGHTS RESERVED.</div>
       </div>
     </footer>
+  );
+}
+
+interface BlogPostBlocksProps {
+  blocks: RecoveryContentBlock[];
+  titlePrefix: string;
+}
+
+function BlogPostBlocks({ blocks, titlePrefix }: BlogPostBlocksProps) {
+  return (
+    <div className="space-y-6 sm:space-y-8">
+      {blocks.map((block, idx) => {
+        if (block.type === 'heading') {
+          if (!block.content?.trim()) return null;
+          return (
+            <h2
+              key={block.id || idx}
+              className="text-xl sm:text-2xl font-syne font-bold tracking-[-0.015em] text-white pt-3 sm:pt-5 first:pt-0 leading-snug break-keep"
+            >
+              {block.content}
+            </h2>
+          );
+        }
+
+        if (block.type === 'image') {
+          if (!block.content) return null;
+          return (
+            <figure key={block.id || idx} className="space-y-2">
+              <div className="w-full border border-white/20 bg-zinc-900 overflow-hidden">
+                <img
+                  src={resolveAssetUrl(block.content)}
+                  alt={block.caption || `${titlePrefix} 본문 사진 ${idx + 1}`}
+                  className="w-full h-auto object-contain"
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                />
+              </div>
+              {block.caption?.trim() && (
+                <figcaption className="text-xs font-mono text-white/55 tracking-wider text-center pt-0.5 break-keep">
+                  {block.caption}
+                </figcaption>
+              )}
+            </figure>
+          );
+        }
+
+        if (!block.content?.trim()) return null;
+
+        return (
+          <div
+            key={block.id || idx}
+            className="text-sm sm:text-base font-sans text-white/90 leading-relaxed sm:leading-loose whitespace-pre-line break-keep"
+          >
+            {block.content}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -206,6 +234,10 @@ export default function App() {
     };
   }, []);
 
+  const ABOUT_DATA: AboutPageData =
+    appData.about && Array.isArray(appData.about.blocks) && appData.about.blocks.length > 0
+      ? appData.about
+      : DEFAULT_ABOUT;
   const ACTIVITIES_DATA = appData.activities;
   const HERO_SLIDES = appData.heroSlides;
   const PRODUCTS_DATA = appData.products;
@@ -298,7 +330,7 @@ export default function App() {
   const isAdminLoggedIn = Boolean(adminToken);
   const [isAdminLoginOpen, setIsAdminLoginOpen] = useState(false);
   const [isAdminConsoleOpen, setIsAdminConsoleOpen] = useState(false);
-  const [adminInitialTab, setAdminInitialTab] = useState<'activities' | 'hero' | 'products' | 'notice' | null>(null);
+  const [adminInitialTab, setAdminInitialTab] = useState<AdminTab | null>(null);
   const [adminInitialEditActivityId, setAdminInitialEditActivityId] = useState<string | null>(null);
 
   const handleCloseAdminLogin = useCallback(() => setIsAdminLoginOpen(false), []);
@@ -542,77 +574,84 @@ export default function App() {
       {/* 
         ========================================================================
         HEADER (Fixed at top, strictly maintained across all SPA view swaps)
-        Left: NAGA Logo (Mountain Peak + NAGA Typographic Mark)
-        Right: 1. ACTIVITIES | 2. RECOVERY | 3. JOIN
+        Desktop: Left-aligned font logo + Right navigation (ABOUT | ACTIVITIES | RECOVERY | JOIN)
+        Mobile: Left-aligned font logo on top row + Navigation bar directly underneath
         ========================================================================
       */}
       <header
         id="naga-header"
         className="sticky top-0 z-50 bg-black/95 backdrop-blur-md border-b border-white/20 transition-colors w-full"
       >
-        <div className="w-full max-w-7xl mx-auto px-3 sm:px-8 py-3 sm:py-3.5 flex items-center justify-between gap-2">
-          {/* Logo (Clickable to return to Home View) */}
-          <button
-            id="brand-logo-btn"
-            onClick={() => navigateToHash('#/')}
-            className="flex items-center gap-2 sm:gap-3 group text-left focus:outline-none shrink-0"
-            aria-label="NAGA Home"
+        <div className="w-full max-w-7xl mx-auto sm:px-8 sm:pt-5 sm:pb-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between">
+          {/* Font Logo (Left-aligned, clickable to return to Home View) */}
+          <div className="px-3.5 pt-5 pb-2.5 sm:p-0 flex items-center justify-start">
+            <button
+              id="brand-logo-btn"
+              onClick={() => navigateToHash('#/')}
+              className="group text-left focus:outline-none shrink-0 flex items-baseline"
+              aria-label="NAGA Home"
+            >
+              <span className="font-syne font-extrabold uppercase tracking-tight text-2xl sm:text-3xl leading-none text-white group-hover:text-white/85 transition-colors">
+                NAGA
+              </span>
+              <span className="text-xs sm:text-sm font-sans text-white/90 align-top ml-0.5 leading-none">
+                ™
+              </span>
+            </button>
+          </div>
+
+          {/* Navigation Menu: ABOUT ACTIVITIES RECOVERY JOIN */}
+          <nav
+            id="naga-navigation"
+            aria-label="Main Navigation"
+            className="w-full sm:w-auto px-2 sm:px-0 pb-1.5 sm:pb-0 flex items-center justify-between sm:justify-end gap-1 sm:gap-2 font-mono text-[11px] sm:text-xs tracking-[0.08em] sm:tracking-[0.16em] shrink-0"
           >
-            {/* Dynamic Brand Logo supporting brand_logo.svg, .png, or .jpg */}
-            <BrandLogo />
+            <button
+              id="nav-about-btn"
+              onClick={() => navigateToHash('#/about')}
+              className={`px-2 sm:px-3.5 py-1.5 sm:py-2 uppercase transition-all border border-transparent min-h-[38px] sm:min-h-[42px] flex items-center justify-center whitespace-nowrap shrink-0 ${
+                currentView === 'about'
+                  ? 'bg-white text-black font-semibold border-white'
+                  : 'text-white/80 hover:text-white hover:border-white/30'
+              }`}
+            >
+              ABOUT
+            </button>
 
-            <div className="flex flex-col min-w-0">
-              <span className="font-syne font-bold tracking-[0.2em] sm:tracking-[0.25em] text-base sm:text-lg leading-none text-white flex items-center gap-1">
-                NAGA<span className="text-[10px] tracking-normal font-sans align-top">™</span>
-              </span>
-              <span className="hidden sm:block text-[9px] text-white/60 tracking-[0.18em] uppercase font-mono mt-0.5">
-                NATIONAL ALPINE GUARD ASSOCIATION
-              </span>
-            </div>
-          </button>
-
-          {/* Right Navigation Menu: 1. ACTIVITIES | 2. RECOVERY | 3. JOIN */}
-          <nav id="naga-navigation" className="flex items-center font-mono text-[11px] sm:text-xs tracking-[0.1em] sm:tracking-[0.18em] shrink-0">
             <button
               id="nav-activities-btn"
               onClick={() => navigateToHash('#/activities')}
-              className={`px-2.5 sm:px-4 py-2 uppercase transition-all border border-transparent min-h-[44px] flex items-center ${
+              className={`px-2 sm:px-3.5 py-1.5 sm:py-2 uppercase transition-all border border-transparent min-h-[38px] sm:min-h-[42px] flex items-center justify-center whitespace-nowrap shrink-0 ${
                 currentView === 'activities'
                   ? 'bg-white text-black font-semibold border-white'
                   : 'text-white/80 hover:text-white hover:border-white/30'
               }`}
             >
-              <span className="md:hidden">1. ACT</span>
-              <span className="hidden md:inline">1. ACTIVITIES</span>
+              ACTIVITIES
             </button>
-
-            <span className="text-white/30 px-0.5 sm:px-1 select-none">|</span>
 
             <button
               id="nav-recovery-btn"
               onClick={() => navigateToHash('#/recovery')}
-              className={`px-2.5 sm:px-4 py-2 uppercase transition-all border border-transparent min-h-[44px] flex items-center ${
+              className={`px-2 sm:px-3.5 py-1.5 sm:py-2 uppercase transition-all border border-transparent min-h-[38px] sm:min-h-[42px] flex items-center justify-center whitespace-nowrap shrink-0 ${
                 currentView === 'recovery'
                   ? 'bg-white text-black font-semibold border-white'
                   : 'text-white/80 hover:text-white hover:border-white/30'
               }`}
             >
-              <span className="md:hidden">2. REC</span>
-              <span className="hidden md:inline">2. RECOVERY</span>
+              RECOVERY
             </button>
-
-            <span className="text-white/30 px-0.5 sm:px-1 select-none">|</span>
 
             <button
               id="nav-join-btn"
               onClick={() => navigateToHash('#/join')}
-              className={`px-2.5 sm:px-4 py-2 uppercase transition-all border border-transparent min-h-[44px] flex items-center ${
+              className={`px-2 sm:px-3.5 py-1.5 sm:py-2 uppercase transition-all border border-transparent min-h-[38px] sm:min-h-[42px] flex items-center justify-center whitespace-nowrap shrink-0 ${
                 currentView === 'join'
                   ? 'bg-white text-black font-semibold border-white'
                   : 'text-white/80 hover:text-white hover:border-white/30'
               }`}
             >
-              3. JOIN
+              JOIN
             </button>
           </nav>
         </div>
@@ -770,7 +809,63 @@ export default function App() {
         )}
 
         {/* ==================================================================== */}
-        {/* VIEW 1: 1. ACTIVITIES (시간순 활동 목록 & 블로그형 본문 포스트 뷰) */}
+        {/* VIEW: ABOUT (에디토리얼 문서 뷰)                                     */}
+        {/* ==================================================================== */}
+        {currentView === 'about' && (
+          <div id="about-view" className="flex-1 flex flex-col max-w-4xl w-full mx-auto px-3.5 sm:px-8 py-6 sm:py-12">
+            {/* View Header */}
+            <div className="border-b border-white/20 pb-4 mb-8 sm:mb-10 flex items-end justify-between gap-4">
+              <h2 className="text-2xl sm:text-4xl font-syne font-bold uppercase tracking-tight text-white">
+                ABOUT
+              </h2>
+              {isAdminLoggedIn && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminInitialTab('about');
+                    setAdminInitialEditActivityId(null);
+                    setIsAdminConsoleOpen(true);
+                  }}
+                  className="text-xs font-mono tracking-[0.16em] uppercase text-white/75 hover:text-black hover:bg-white border border-white/30 px-3.5 py-2 hover:border-white transition-colors min-h-[44px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Edit2 size={13} />
+                  <span>EDIT PAGE</span>
+                </button>
+              )}
+            </div>
+
+            <article className="flex-1 flex flex-col max-w-3xl w-full mx-auto">
+              {ABOUT_DATA.title?.trim() &&
+                ABOUT_DATA.title.trim().toUpperCase() !== 'ABOUT' && (
+                  <header className="mb-8 sm:mb-10">
+                    <h1 className="text-2xl sm:text-3xl font-syne font-bold tracking-[-0.02em] text-white leading-snug break-keep">
+                      {ABOUT_DATA.title}
+                    </h1>
+                  </header>
+                )}
+
+              <BlogPostBlocks
+                blocks={ABOUT_DATA.blocks}
+                titlePrefix={ABOUT_DATA.title || 'ABOUT'}
+              />
+            </article>
+
+            {/* View Sub-footer */}
+            <SubViewFooter
+              isAdminLoggedIn={isAdminLoggedIn}
+              onAdminClick={() => {
+                if (isAdminLoggedIn) {
+                  setIsAdminConsoleOpen(true);
+                } else {
+                  setIsAdminLoginOpen(true);
+                }
+              }}
+            />
+          </div>
+        )}
+
+        {/* ==================================================================== */}
+        {/* VIEW: ACTIVITIES (시간순 활동 목록 & 블로그형 본문 포스트 뷰)          */}
         {/* ==================================================================== */}
         {currentView === 'activities' && (
           <div id="activities-view" className="flex-1 flex flex-col max-w-7xl w-full mx-auto px-3.5 sm:px-8 py-6 sm:py-12">
@@ -779,36 +874,12 @@ export default function App() {
               /* ACTIVITY BLOG POST VIEW (로케이션 · 누적고도 · 이동거리 + 본문 블록) */
               /* ============================================================== */
               (() => {
-                const postBlocks =
-                  Array.isArray(selectedActivity.blocks) && selectedActivity.blocks.length > 0
-                    ? selectedActivity.blocks
-                    : [
-                        ...(selectedActivity.images?.[0]
-                          ? [
-                              {
-                                id: 'act-fallback-img-0',
-                                type: 'image' as const,
-                                content: selectedActivity.images[0],
-                                caption: '',
-                              },
-                            ]
-                          : []),
-                        ...(selectedActivity.description?.trim()
-                          ? [
-                              {
-                                id: 'act-fallback-txt-0',
-                                type: 'text' as const,
-                                content: selectedActivity.description,
-                              },
-                            ]
-                          : []),
-                        ...(selectedActivity.images?.slice(1) || []).map((img, idx) => ({
-                          id: `act-fallback-img-${idx + 1}`,
-                          type: 'image' as const,
-                          content: img,
-                          caption: '',
-                        })),
-                      ];
+                const postBlocks = buildFallbackBlocks(
+                  'act-fallback',
+                  selectedActivity.blocks,
+                  selectedActivity.images || [],
+                  selectedActivity.description || ''
+                );
 
                 return (
                   <article
@@ -896,44 +967,7 @@ export default function App() {
                     </header>
 
                     {/* Blog Post Body: 사용자가 배치한 순서대로 사진과 글이 스크롤되며 노출 (원본 비율 유지) */}
-                    <div className="space-y-7 sm:space-y-9">
-                      {postBlocks.map((block, idx) => {
-                        if (block.type === 'image') {
-                          if (!block.content) return null;
-                          return (
-                            <figure key={block.id || idx} className="space-y-2">
-                              <div className="w-full border border-white/20 bg-zinc-900 overflow-hidden">
-                                <img
-                                  src={resolveAssetUrl(block.content)}
-                                  alt={
-                                    block.caption ||
-                                    `${selectedActivity.title} 본문 사진 ${idx + 1}`
-                                  }
-                                  className="w-full h-auto object-contain"
-                                  loading="lazy"
-                                  decoding="async"
-                                  referrerPolicy="no-referrer"
-                                />
-                              </div>
-                              {block.caption?.trim() && (
-                                <figcaption className="text-xs font-mono text-white/55 tracking-wider text-center pt-0.5 break-keep">
-                                  {block.caption}
-                                </figcaption>
-                              )}
-                            </figure>
-                          );
-                        }
-
-                        return (
-                          <div
-                            key={block.id || idx}
-                            className="text-sm sm:text-base font-sans text-white/90 leading-relaxed sm:leading-loose whitespace-pre-line break-keep"
-                          >
-                            {block.content}
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <BlogPostBlocks blocks={postBlocks} titlePrefix={selectedActivity.title} />
 
                     {/* Bottom Back Button */}
                     <div className="mt-12 sm:mt-16 pt-8 border-t border-white/20">
@@ -955,20 +989,10 @@ export default function App() {
               /* ============================================================== */
               <>
                 {/* View Header with 1px border */}
-                <div className="border-b border-white/20 pb-4 mb-6 sm:mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                  <div>
-                    <h2 className="text-2xl sm:text-4xl font-syne font-bold uppercase tracking-tight text-white inline-flex items-baseline gap-2.5">
-                      <span className="font-sans font-bold tabular-nums">1.</span>
-                      <span>ACTIVITIES</span>
-                    </h2>
-                  </div>
-                  <button
-                    onClick={() => navigateToHash('#/')}
-                    className="text-xs font-mono tracking-[0.18em] uppercase text-white/65 hover:text-white border border-white/25 px-3.5 py-2 self-start sm:self-auto hover:border-white transition-colors min-h-[44px] flex items-center gap-2"
-                  >
-                    <ArrowLeft size={13} />
-                    <span>BACK TO HOME</span>
-                  </button>
+                <div className="border-b border-white/20 pb-4 mb-6 sm:mb-8 flex items-end justify-between gap-4">
+                  <h2 className="text-2xl sm:text-4xl font-syne font-bold uppercase tracking-tight text-white">
+                    ACTIVITIES
+                  </h2>
                 </div>
 
                 {/* Chronological Card List */}
@@ -994,14 +1018,6 @@ export default function App() {
                           <span className="font-mono text-xs text-white/60 tracking-[0.14em] uppercase tabular-nums">
                             {act.distance}
                           </span>
-                          {act.keyPoints && (
-                            <>
-                              <span className="text-white/30">·</span>
-                              <span className="font-mono text-xs text-white/55 tracking-[0.06em]">
-                                {act.keyPoints}
-                              </span>
-                            </>
-                          )}
                         </div>
 
                         <h3 className="text-base sm:text-xl font-syne font-bold tracking-tight text-white group-hover:text-white/90">
@@ -1048,30 +1064,16 @@ export default function App() {
                     ? selectedProduct.subtitle
                     : selectedProduct.usage || selectedProduct.category || '';
 
-                const postBlocks =
-                  Array.isArray(selectedProduct.blocks) && selectedProduct.blocks.length > 0
-                    ? selectedProduct.blocks
-                    : [
-                        ...(selectedProduct.image
-                          ? [
-                              {
-                                id: 'fallback-img-0',
-                                type: 'image' as const,
-                                content: selectedProduct.image,
-                                caption: '',
-                              },
-                            ]
-                          : []),
-                        ...(selectedProduct.detailDescription || selectedProduct.usage
-                          ? [
-                              {
-                                id: 'fallback-txt-0',
-                                type: 'text' as const,
-                                content: selectedProduct.detailDescription || selectedProduct.usage || '',
-                              },
-                            ]
-                          : []),
-                      ];
+                const postBlocks = buildFallbackBlocks(
+                  'prod-fallback',
+                  selectedProduct.blocks,
+                  selectedProduct.images?.length
+                    ? selectedProduct.images
+                    : selectedProduct.image
+                    ? [selectedProduct.image]
+                    : [],
+                  selectedProduct.detailDescription || selectedProduct.usage || ''
+                );
 
                 return (
                   <article
@@ -1118,44 +1120,7 @@ export default function App() {
                     </header>
 
                     {/* Blog Post Body: 사용자가 배치한 순서대로 사진과 글이 스크롤되며 노출 (원본 비율 유지) */}
-                    <div className="space-y-7 sm:space-y-9">
-                      {postBlocks.map((block, idx) => {
-                        if (block.type === 'image') {
-                          if (!block.content) return null;
-                          return (
-                            <figure key={block.id || idx} className="space-y-2">
-                              <div className="w-full border border-white/20 bg-zinc-900 overflow-hidden">
-                                <img
-                                  src={resolveAssetUrl(block.content)}
-                                  alt={
-                                    block.caption ||
-                                    `${selectedProduct.name} 본문 사진 ${idx + 1}`
-                                  }
-                                  className="w-full h-auto object-contain"
-                                  loading="lazy"
-                                  decoding="async"
-                                  referrerPolicy="no-referrer"
-                                />
-                              </div>
-                              {block.caption?.trim() && (
-                                <figcaption className="text-xs font-mono text-white/55 tracking-wider text-center pt-0.5 break-keep">
-                                  {block.caption}
-                                </figcaption>
-                              )}
-                            </figure>
-                          );
-                        }
-
-                        return (
-                          <div
-                            key={block.id || idx}
-                            className="text-sm sm:text-base font-sans text-white/90 leading-relaxed sm:leading-loose whitespace-pre-line break-keep"
-                          >
-                            {block.content}
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <BlogPostBlocks blocks={postBlocks} titlePrefix={selectedProduct.name} />
 
                     {/* Bottom Back Button */}
                     <div className="mt-12 sm:mt-16 pt-8 border-t border-white/20">
@@ -1177,20 +1142,10 @@ export default function App() {
               /* ============================================================== */
               <>
                 {/* View Header */}
-                <div className="border-b border-white/20 pb-4 mb-6 sm:mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                  <div>
-                    <h2 className="text-2xl sm:text-4xl font-syne font-bold uppercase tracking-tight text-white inline-flex items-baseline gap-2.5">
-                      <span className="font-sans font-bold tabular-nums">2.</span>
-                      <span>RECOVERY</span>
-                    </h2>
-                  </div>
-                  <button
-                    onClick={() => navigateToHash('#/')}
-                    className="text-xs font-mono tracking-[0.18em] uppercase text-white/65 hover:text-white border border-white/25 px-3.5 py-2 self-start sm:self-auto hover:border-white transition-colors min-h-[44px] flex items-center gap-2"
-                  >
-                    <ArrowLeft size={13} />
-                    <span>BACK TO HOME</span>
-                  </button>
+                <div className="border-b border-white/20 pb-4 mb-6 sm:mb-8 flex items-end justify-between gap-4">
+                  <h2 className="text-2xl sm:text-4xl font-syne font-bold uppercase tracking-tight text-white">
+                    RECOVERY
+                  </h2>
                 </div>
 
                 {/* 2-Column Blog Preview Grid: 대표사진 + 제목 + 날짜 */}
@@ -1262,25 +1217,15 @@ export default function App() {
         )}
 
         {/* ==================================================================== */}
-        {/* VIEW 3: 3. JOIN (모집 안내 및 참가 신청서 페이지) */}
+        {/* VIEW: JOIN (모집 안내 및 참가 신청서 페이지)                         */}
         {/* ==================================================================== */}
         {currentView === 'join' && (
           <div id="join-view" className="flex-1 flex flex-col max-w-4xl w-full mx-auto px-3.5 sm:px-8 py-6 sm:py-12">
-            {/* View Header (1. ACTIVITIES / 2. RECOVERY와 높이·비례 통일) */}
-            <div className="border-b border-white/20 pb-4 mb-6 sm:mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div>
-                <h2 className="text-2xl sm:text-4xl font-syne font-bold uppercase tracking-tight text-white inline-flex items-baseline gap-2.5">
-                  <span className="font-sans font-bold tabular-nums">3.</span>
-                  <span>JOIN</span>
-                </h2>
-              </div>
-              <button
-                onClick={() => navigateToHash('#/')}
-                className="text-xs font-mono tracking-[0.18em] uppercase text-white/65 hover:text-white border border-white/25 px-3.5 py-2 self-start sm:self-auto hover:border-white transition-colors min-h-[44px] flex items-center gap-2"
-              >
-                <ArrowLeft size={13} />
-                <span>BACK TO HOME</span>
-              </button>
+            {/* View Header */}
+            <div className="border-b border-white/20 pb-4 mb-6 sm:mb-8 flex items-end justify-between gap-4">
+              <h2 className="text-2xl sm:text-4xl font-syne font-bold uppercase tracking-tight text-white">
+                JOIN
+              </h2>
             </div>
 
             {/* Multi-Session Selector Tab Bar: 2개 이상 세션이 활성화된 경우에만 표시하여 중복 제거 */}

@@ -7,12 +7,15 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import QRCode from 'qrcode';
 import { DEFAULT_NAGA_DATA, normalizeNagaData } from './src/defaultData.js';
+import { cleanGitHubRepoInput, generateDefaultDataTsContent } from './src/dataTemplate.js';
 import type { NagaAppData } from './src/types.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -142,10 +145,6 @@ function verifyTotpCode(
 }
 
 function getClientIp(req: express.Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
-  }
   return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
@@ -287,6 +286,26 @@ for (const dir of [DATA_DIR, PUBLIC_DATA_DIR, UPLOADS_DIR]) {
   }
 }
 
+const SAFE_UPLOAD_FILENAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$/;
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+const ALLOWED_UPLOAD_MIME_EXT: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+};
+
+function isSafeUploadFilename(filename: string): boolean {
+  return Boolean(
+    filename &&
+      SAFE_UPLOAD_FILENAME_RE.test(filename) &&
+      !filename.includes('..') &&
+      !filename.includes('/') &&
+      !filename.includes('\\')
+  );
+}
+
 function getMimeTypeFromFilename(filename: string): string {
   const ext = path.extname(filename).toLowerCase();
   if (ext === '.png') return 'image/png';
@@ -294,227 +313,6 @@ function getMimeTypeFromFilename(filename: string): string {
   if (ext === '.gif') return 'image/gif';
   if (ext === '.svg') return 'image/svg+xml';
   return 'image/jpeg';
-}
-
-// Generate valid src/defaultData.ts source code from NagaAppData so static builds on GitHub/Netlify also bake in all comment/text edits permanently
-function generateDefaultDataTsContent(data: NagaAppData): string {
-  const joinNoticesJson = JSON.stringify(data.joinNotices || [data.joinNotice], null, 2);
-  const productsJson = JSON.stringify(data.products || [], null, 2);
-  const activitiesJson = JSON.stringify(data.activities || [], null, 2);
-  const heroSlidesJson = JSON.stringify(data.heroSlides || [], null, 2);
-
-  return `import { NagaAppData, JoinNoticeItem, ProductItem, RecoveryContentBlock } from './types';
-
-export function normalizeImageUrl(url: string | undefined | null): string {
-  if (!url || typeof url !== 'string') return '';
-  const trimmed = url.trim();
-  const ghRawMatch = trimmed.match(
-    /^https?:\\/\\/raw\\.githubusercontent\\.com\\/[^/]+\\/[^/]+\\/[^/]+\\/(?:public\\/)?uploads\\/([^?#]+)(?:\\?.*)?$/i
-  );
-  if (ghRawMatch && ghRawMatch[1]) {
-    return \`/uploads/\${decodeURIComponent(ghRawMatch[1])}\`;
-  }
-  const ghBlobMatch = trimmed.match(
-    /^https?:\\/\\/github\\.com\\/[^/]+\\/[^/]+\\/(?:raw|blob)\\/[^/]+\\/(?:public\\/)?uploads\\/([^?#]+)(?:\\?.*)?$/i
-  );
-  if (ghBlobMatch && ghBlobMatch[1]) {
-    return \`/uploads/\${decodeURIComponent(ghBlobMatch[1])}\`;
-  }
-  return trimmed;
-}
-
-export const DEFAULT_JOIN_NOTICES: JoinNoticeItem[] = ${joinNoticesJson};
-
-export const DEFAULT_PRODUCTS: ProductItem[] = ${productsJson};
-
-export const DEFAULT_NAGA_DATA: NagaAppData = {
-  activities: ${activitiesJson},
-  heroSlides: ${heroSlidesJson},
-  products: DEFAULT_PRODUCTS,
-  joinNotice: DEFAULT_JOIN_NOTICES[0],
-  joinNotices: DEFAULT_JOIN_NOTICES,
-};
-
-export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined): NagaAppData {
-  if (!raw || typeof raw !== 'object') {
-    return DEFAULT_NAGA_DATA;
-  }
-
-  let joinNotices: JoinNoticeItem[] = [];
-
-  if (Array.isArray(raw.joinNotices) && raw.joinNotices.length > 0) {
-    joinNotices = raw.joinNotices.map((item, idx) => ({
-      id: item.id || \`join-session-\${idx + 1}\`,
-      isActive: item.isActive !== undefined ? item.isActive : true,
-      tag: item.tag ?? 'UPCOMING EXPEDITION',
-      title: item.title ?? 'NAGA EXPEDITION',
-      sub: item.sub ?? '',
-      description: item.description ?? '',
-      coursePhoto: normalizeImageUrl(item.coursePhoto) || '/images/activity_taebaek_slide_1.jpg',
-      photoArchiveTag: item.photoArchiveTag ?? 'EXPEDITION ARCHIVE',
-      photoTrailTag: item.photoTrailTag ?? 'TRAIL ARCHIVE',
-      targetSession: item.targetSession ?? item.title ?? 'NAGA EXPEDITION',
-    }));
-  } else if (raw.joinNotice && typeof raw.joinNotice === 'object') {
-    const primaryFromLegacy: JoinNoticeItem = {
-      id: raw.joinNotice.id || 'join-session-taebaek',
-      isActive: true,
-      tag: raw.joinNotice.tag ?? DEFAULT_JOIN_NOTICES[0].tag,
-      title: raw.joinNotice.title ?? DEFAULT_JOIN_NOTICES[0].title,
-      sub: raw.joinNotice.sub ?? DEFAULT_JOIN_NOTICES[0].sub,
-      description: raw.joinNotice.description ?? DEFAULT_JOIN_NOTICES[0].description,
-      coursePhoto: normalizeImageUrl(raw.joinNotice.coursePhoto) || DEFAULT_JOIN_NOTICES[0].coursePhoto,
-      photoArchiveTag: raw.joinNotice.photoArchiveTag ?? DEFAULT_JOIN_NOTICES[0].photoArchiveTag,
-      photoTrailTag: raw.joinNotice.photoTrailTag ?? DEFAULT_JOIN_NOTICES[0].photoTrailTag,
-      targetSession: raw.joinNotice.targetSession ?? DEFAULT_JOIN_NOTICES[0].targetSession,
-    };
-    joinNotices = [primaryFromLegacy, ...DEFAULT_JOIN_NOTICES.slice(1)];
-  } else {
-    joinNotices = DEFAULT_JOIN_NOTICES;
-  }
-
-  const firstActive = joinNotices.find((n) => n.isActive) || joinNotices[0] || DEFAULT_JOIN_NOTICES[0];
-
-  const normalizedProducts: ProductItem[] =
-    Array.isArray(raw.products) && raw.products.length > 0
-      ? raw.products.map((prod, idx) => {
-          const fallbackDefault =
-            DEFAULT_PRODUCTS.find((dp) => dp.id === prod.id) || DEFAULT_PRODUCTS[idx] || DEFAULT_PRODUCTS[0];
-          const rawImages =
-            Array.isArray(prod.images) && prod.images.length > 0
-              ? prod.images.map((img) => normalizeImageUrl(img)).filter(Boolean)
-              : undefined;
-          const mainImage = normalizeImageUrl(prod.image) || fallbackDefault.image;
-          const resolvedSubtitle =
-            prod.subtitle !== undefined
-              ? prod.subtitle
-              : prod.usage || prod.category || '';
-          const resolvedDetail =
-            prod.detailDescription !== undefined
-              ? prod.detailDescription
-              : fallbackDefault?.detailDescription || prod.usage || '';
-          const resolvedImages =
-            rawImages && rawImages.length > 0
-              ? rawImages
-              : fallbackDefault && fallbackDefault.id === prod.id && fallbackDefault.images
-              ? [mainImage, ...fallbackDefault.images.slice(1).map((img) => normalizeImageUrl(img))]
-              : [mainImage];
-
-          let resolvedBlocks: RecoveryContentBlock[];
-          if (Array.isArray(prod.blocks) && prod.blocks.length > 0) {
-            resolvedBlocks = prod.blocks.map((b, bIdx) => ({
-              id: b.id || \`\${prod.id || 'prod'}-block-\${bIdx}\`,
-              type: b.type === 'image' ? 'image' : 'text',
-              content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-              caption: b.caption ?? '',
-            }));
-          } else {
-            resolvedBlocks = [];
-            if (resolvedImages[0]) {
-              resolvedBlocks.push({
-                id: \`\${prod.id || 'prod'}-block-img-0\`,
-                type: 'image',
-                content: resolvedImages[0],
-              });
-            }
-            if (resolvedDetail.trim()) {
-              resolvedBlocks.push({
-                id: \`\${prod.id || 'prod'}-block-txt-0\`,
-                type: 'text',
-                content: resolvedDetail,
-              });
-            }
-            for (let i = 1; i < resolvedImages.length; i++) {
-              resolvedBlocks.push({
-                id: \`\${prod.id || 'prod'}-block-img-\${i}\`,
-                type: 'image',
-                content: resolvedImages[i],
-              });
-            }
-          }
-
-          return {
-            ...prod,
-            subtitle: resolvedSubtitle,
-            usage: resolvedSubtitle,
-            image: mainImage,
-            detailDescription: resolvedDetail,
-            images: resolvedImages,
-            blocks: resolvedBlocks,
-          };
-        })
-      : DEFAULT_PRODUCTS;
-
-  const normalizedActivities =
-    Array.isArray(raw.activities) && raw.activities.length > 0
-      ? raw.activities.map((act) => {
-          const normalizedImages = Array.isArray(act.images)
-            ? act.images.map((img) => normalizeImageUrl(img)).filter(Boolean)
-            : [];
-          const resolvedDescription = act.description ?? '';
-
-          let resolvedBlocks: RecoveryContentBlock[];
-          if (Array.isArray(act.blocks) && act.blocks.length > 0) {
-            resolvedBlocks = act.blocks.map((b, bIdx) => ({
-              id: b.id || \`\${act.id || 'act'}-block-\${bIdx}\`,
-              type: b.type === 'image' ? 'image' : 'text',
-              content: b.type === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-              caption: b.caption ?? '',
-            }));
-          } else {
-            resolvedBlocks = [];
-            if (normalizedImages[0]) {
-              resolvedBlocks.push({
-                id: \`\${act.id || 'act'}-block-img-0\`,
-                type: 'image',
-                content: normalizedImages[0],
-                caption: '',
-              });
-            }
-            if (resolvedDescription.trim()) {
-              resolvedBlocks.push({
-                id: \`\${act.id || 'act'}-block-txt-0\`,
-                type: 'text',
-                content: resolvedDescription,
-                caption: '',
-              });
-            }
-            for (let i = 1; i < normalizedImages.length; i++) {
-              resolvedBlocks.push({
-                id: \`\${act.id || 'act'}-block-img-\${i}\`,
-                type: 'image',
-                content: normalizedImages[i],
-                caption: '',
-              });
-            }
-          }
-
-          return {
-            ...act,
-            description: resolvedDescription,
-            images: normalizedImages,
-            blocks: resolvedBlocks,
-          };
-        })
-      : DEFAULT_NAGA_DATA.activities;
-
-  const normalizedHeroSlides =
-    Array.isArray(raw.heroSlides) && raw.heroSlides.length > 0
-      ? raw.heroSlides.map((slide) => ({
-          ...slide,
-          image: normalizeImageUrl(slide.image),
-        }))
-      : DEFAULT_NAGA_DATA.heroSlides;
-
-  return {
-    activities: normalizedActivities,
-    heroSlides: normalizedHeroSlides,
-    products: normalizedProducts,
-    joinNotice: firstActive,
-    joinNotices,
-  };
-}
-`;
 }
 
 // Initialize db.json and public/data/db.json if not present
@@ -551,18 +349,8 @@ const githubSyncState: GitHubSyncState = {
 
 function getGitHubConfig() {
   const token = (process.env.GITHUB_TOKEN || '').trim();
-  const rawRepo = (process.env.GITHUB_REPO || '').trim();
   const branch = (process.env.GITHUB_BRANCH || 'main').trim() || 'main';
-
-  let cleanedRepo = rawRepo
-    .replace(/^https?:\/\/github\.com\//i, '')
-    .replace(/\.git$/i, '')
-    .replace(/^\/+|\/+$/g, '');
-
-  if (/^iamcoolkorean\//i.test(cleanedRepo)) {
-    cleanedRepo = cleanedRepo.replace(/^iamcoolkorean\//i, 'jwygallery/');
-  }
-
+  const cleanedRepo = cleanGitHubRepoInput(process.env.GITHUB_REPO || '');
   const isValidRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleanedRepo);
 
   return {
@@ -598,7 +386,11 @@ async function fetchBinaryFileFromGitHub(repoPath: string): Promise<Buffer | nul
       Accept: 'application/vnd.github.raw+json',
     };
 
-    const apiUrl = `https://api.github.com/repos/${repo}/contents/${repoPath}?ref=${encodeURIComponent(branch)}`;
+    const encodedPath = repoPath
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    const apiUrl = `https://api.github.com/repos/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`;
     const res = await fetch(apiUrl, { method: 'GET', headers: rawHeaders });
     if (!res.ok) return null;
 
@@ -849,10 +641,12 @@ async function syncDatabaseToGitHub(reason: string, includeAppSourceFiles = fals
         'vite.config.ts',
         'src/index.css',
         'src/types.ts',
+        'src/dataTemplate.ts',
         'src/githubDirect.ts',
         'src/App.tsx',
         'src/components/AdminLoginModal.tsx',
         'src/components/AdminConsoleModal.tsx',
+        'src/components/BlogBlockListEditor.tsx',
         'server.ts',
         'netlify.toml',
         'netlify/functions/api.mjs',
@@ -934,7 +728,7 @@ async function pullDatabaseFromGitHubOnStartup() {
     let targetRef = branch;
     const refRes = await fetch(
       `https://api.github.com/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`,
-      { method: 'GET', headers }
+      { method: 'GET', headers, signal: AbortSignal.timeout(4000) }
     );
     if (refRes.ok) {
       const refData = (await refRes.json()) as { object?: { sha?: string } };
@@ -944,7 +738,7 @@ async function pullDatabaseFromGitHubOnStartup() {
     }
 
     const apiUrl = `https://api.github.com/repos/${repo}/contents/data/db.json?ref=${encodeURIComponent(targetRef)}`;
-    const res = await fetch(apiUrl, { method: 'GET', headers });
+    const res = await fetch(apiUrl, { method: 'GET', headers, signal: AbortSignal.timeout(4000) });
     if (res.ok) {
       const fileObj = (await res.json()) as { content?: string; encoding?: string };
       if (fileObj?.content && fileObj.encoding === 'base64') {
@@ -1007,11 +801,37 @@ function getAllowedCorsOrigins(): Set<string> {
   return allowed;
 }
 
-// Strict Origin-Checked CORS Middleware (allows configured origins & derived GitHub Pages origin; zero wildcards)
+function isSameHostOrigin(req: express.Request, reqOrigin: string): boolean {
+  try {
+    const parsedOrigin = new URL(reqOrigin);
+    if (parsedOrigin.protocol !== 'https:' && parsedOrigin.protocol !== 'http:') {
+      return false;
+    }
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    return Boolean(rawHost && parsedOrigin.host.toLowerCase() === rawHost);
+  } catch {
+    return false;
+  }
+}
+
+// Baseline security headers (iframe-compatible for AI Studio preview & custom domain deployment)
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
+
+// Strict Origin-Checked CORS Middleware (allows same-origin custom domains, configured origins & GitHub Pages; zero wildcards)
 app.use((req, res, next) => {
   const reqOrigin = req.headers.origin;
   const allowedOrigins = getAllowedCorsOrigins();
-  const isAllowedOrigin = typeof reqOrigin === 'string' && allowedOrigins.has(reqOrigin);
+  const isAllowedOrigin =
+    typeof reqOrigin === 'string' &&
+    (allowedOrigins.has(reqOrigin) || isSameHostOrigin(req, reqOrigin));
 
   if (isAllowedOrigin) {
     res.setHeader('Access-Control-Allow-Origin', reqOrigin);
@@ -1039,9 +859,13 @@ const IMAGE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const staticImageOptions = {
   maxAge: '365d',
   immutable: true,
-  setHeaders: (res: express.Response) => {
+  setHeaders: (res: express.Response, filePath: string) => {
     res.setHeader('Cache-Control', IMAGE_CACHE_CONTROL);
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (filePath.toLowerCase().endsWith('.svg')) {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    }
   },
 };
 
@@ -1049,7 +873,7 @@ const staticImageOptions = {
 // On Cloud Run restart when public/uploads/ is empty, fetches once from GitHub, writes to local disk, and caches immutably
 app.get('/uploads/:filename', async (req, res) => {
   const filename = path.basename(req.params.filename || '');
-  if (!filename || filename === '.' || filename === '..') {
+  if (!isSafeUploadFilename(filename)) {
     return res.status(404).end();
   }
 
@@ -1059,13 +883,21 @@ app.get('/uploads/:filename', async (req, res) => {
     return res.status(400).end();
   }
 
+  const applyUploadHeaders = () => {
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Cache-Control', IMAGE_CACHE_CONTROL);
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (mimeType === 'image/svg+xml') {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    }
+  };
+
   try {
     if (fs.existsSync(localPath)) {
       const stat = await fs.promises.stat(localPath);
       if (stat.size > 0) {
-        res.setHeader('Content-Type', mimeType);
-        res.setHeader('Cache-Control', IMAGE_CACHE_CONTROL);
-        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        applyUploadHeaders();
         return res.sendFile(localPath);
       }
     }
@@ -1086,9 +918,7 @@ app.get('/uploads/:filename', async (req, res) => {
       } catch (writeErr) {
         console.warn('[NAGA Server] Could not cache remote upload to disk:', writeErr);
       }
-      res.setHeader('Content-Type', mimeType);
-      res.setHeader('Cache-Control', IMAGE_CACHE_CONTROL);
-      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      applyUploadHeaders();
       return res.send(remoteBuffer);
     }
   } catch (err) {
@@ -1146,6 +976,12 @@ function writeDatabase(data: unknown) {
 // API ROUTES
 // ============================================================================
 
+// 0. Health check for Cloud Run
+app.get('/api/health', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ ok: true });
+});
+
 // 1. Admin Authentication Status (Google OTP / TOTP)
 app.get('/api/auth/status', (_req, res) => {
   const status = getAdminAuthStatus();
@@ -1159,8 +995,16 @@ app.get('/api/auth/status', (_req, res) => {
 });
 
 // 1-b. One-Time First-Run Google OTP Setup Init (generates secret & QR; locked once claimed or env configured)
-app.post('/api/auth/setup/init', async (_req, res) => {
+app.post('/api/auth/setup/init', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const clientIp = getClientIp(req);
+  if (isRateLimited(clientIp)) {
+    return res.status(429).json({
+      success: false,
+      message: '요청이 너무 많습니다. 1분 후 다시 시도해 주세요.',
+    });
+  }
+
   const status = getAdminAuthStatus();
   if (!status.needsSetup) {
     return res.status(403).json({
@@ -1354,21 +1198,18 @@ app.post('/api/auth/login', (req, res) => {
   });
 });
 
-// 2. Get Site Data (served instantaneously from in-memory cache)
-app.get('/api/data', (req, res) => {
+// 2. Get Site Data (awaits bounded startup sync once, then serves instantaneously from cache)
+let initialStartupSyncPromise: Promise<void> | null = null;
+
+app.get('/api/data', async (_req, res) => {
+  if (initialStartupSyncPromise) {
+    await initialStartupSyncPromise.catch(() => {});
+  }
   const data = readDatabase();
-  const gh = getGitHubConfig();
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.json({
     success: true,
     data,
-    github: {
-      configured: gh.canWrite,
-      repo: gh.repo || null,
-      branch: gh.branch,
-      lastSyncAt: githubSyncState.lastSyncAt,
-      lastCommitUrl: githubSyncState.lastCommitUrl,
-    },
   });
 });
 
@@ -1426,29 +1267,41 @@ app.post('/api/upload', requireAdminAuth, async (req, res) => {
 
     let mimeType = 'image/jpeg';
     let base64Data = imageBase64;
-    const matches = imageBase64.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
+    const matches = imageBase64.match(/^data:([A-Za-z0-9.+/-]+);base64,(.+)$/);
     if (matches && matches.length === 3) {
-      mimeType = matches[1];
+      mimeType = matches[1].toLowerCase();
       base64Data = matches[2];
     }
 
-    let ext = '.jpg';
-    if (mimeType.includes('png')) ext = '.png';
-    else if (mimeType.includes('webp')) ext = '.webp';
-    else if (mimeType.includes('svg')) ext = '.svg';
-    else if (mimeType.includes('gif')) ext = '.gif';
+    const ext = ALLOWED_UPLOAD_MIME_EXT[mimeType];
+    if (!ext) {
+      return res.status(400).json({
+        success: false,
+        message: '지원하지 않는 이미지 형식입니다. JPG, PNG, WEBP, GIF 파일만 업로드할 수 있습니다.',
+      });
+    }
 
     const safeBaseName =
       (typeof filename === 'string' ? filename : 'naga_asset')
         .replace(/\.[^/.]+$/, '')
-        .replace(/[^a-zA-Z0-9_-]/g, '_') || 'naga_asset';
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 80) || 'naga_asset';
     const finalFilename = `${Date.now()}_${safeBaseName}${ext}`;
+    if (!isSafeUploadFilename(finalFilename)) {
+      return res.status(400).json({ success: false, message: '잘못된 파일 이름입니다.' });
+    }
     const targetPath = path.resolve(UPLOADS_DIR, finalFilename);
     if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
       return res.status(400).json({ success: false, message: '잘못된 파일 이름입니다.' });
     }
 
     const buffer = Buffer.from(base64Data, 'base64');
+    if (buffer.length === 0 || buffer.length > MAX_UPLOAD_BYTES) {
+      return res.status(400).json({
+        success: false,
+        message: '이미지 용량이 비어 있거나 최대 크기(15MB)를 초과했습니다.',
+      });
+    }
     fs.writeFileSync(targetPath, buffer);
 
     const { canWrite } = getGitHubConfig();
@@ -1482,8 +1335,8 @@ app.post('/api/upload', requireAdminAuth, async (req, res) => {
   }
 });
 
-// 6. GitHub Sync Status & Manual Full Push Endpoint
-app.get('/api/github/status', (req, res) => {
+// 6. GitHub Sync Status (Admin-only) & Manual Full Push Endpoint
+app.get('/api/github/status', requireAdminAuth, (_req, res) => {
   const gh = getGitHubConfig();
   return res.json({
     success: true,
@@ -1531,11 +1384,21 @@ app.post('/api/github/push', requireAdminAuth, async (req, res) => {
   });
 });
 
+// Catch-all for unknown /api/* routes so they always return JSON 404 (never index.html)
+app.all('/api/*', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(404).json({ success: false, message: '요청하신 API 경로를 찾을 수 없습니다.' });
+});
+
 // ============================================================================
 // SERVER INITIALIZATION (Vite in dev, static in prod)
 // ============================================================================
 async function startServer() {
-  await pullDatabaseFromGitHubOnStartup();
+  cachedAppData = readDatabaseFromDisk();
+  initialStartupSyncPromise = pullDatabaseFromGitHubOnStartup().finally(() => {
+    initialStartupSyncPromise = null;
+  });
+
   const httpServer = http.createServer(app);
 
   if (!isProduction) {
@@ -1550,9 +1413,61 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(path.join(__dirname, 'dist')));
+    const distDir = path.join(__dirname, 'dist');
+    const distIndexPath = path.join(distDir, 'index.html');
+    const rawDistIndexHtml = fs.existsSync(distIndexPath)
+      ? fs.readFileSync(distIndexPath, 'utf-8')
+      : '';
+    const SAFE_HOST_RE = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/;
+
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '365d',
+        immutable: true,
+        setHeaders: (res) => {
+          res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        },
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        index: false,
+      })
+    );
     app.get('*', (req, res) => {
-      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+      res.setHeader('Cache-Control', 'no-cache');
+      if (!rawDistIndexHtml) {
+        return res.sendFile(distIndexPath);
+      }
+
+      const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+        .split(',')[0]
+        .trim();
+      const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      const proto = rawProto === 'http' ? 'http' : 'https';
+      const origin = SAFE_HOST_RE.test(rawHost) ? `${proto}://${rawHost}` : '';
+
+      if (origin) {
+        const ogImagePath = '/assets/aistudio/IMG_0423_817b9be8.jpeg';
+        const absoluteOgImage = `${origin}${ogImagePath}`;
+        const htmlWithAbsoluteOg = rawDistIndexHtml
+          .replace(
+            /(<meta\s+(?:property="og:image"|name="twitter:image")\s+content=")\/assets\/aistudio\/IMG_0423_817b9be8\.jpeg(")/g,
+            `$1${absoluteOgImage}$2`
+          )
+          .replace(
+            '<meta property="og:type" content="website" />',
+            `<meta property="og:type" content="website" />\n    <meta property="og:url" content="${origin}/" />`
+          );
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.send(htmlWithAbsoluteOg);
+      }
+
+      return res.sendFile(distIndexPath);
     });
   }
 
