@@ -15,7 +15,6 @@ import {
   Eye,
   EyeOff,
   CopyPlus,
-  KeyRound,
 } from 'lucide-react';
 import {
   AboutPageData,
@@ -28,15 +27,11 @@ import {
 } from '../types';
 import { DEFAULT_ABOUT, DEFAULT_JOIN_NOTICES, DEFAULT_NAGA_DATA } from '../defaultData';
 import {
-  GitHubDirectConfig,
   cacheUploadPreview,
   compressImageFile,
   uploadImageViaGitHubDirect,
   resolveAssetUrl,
   resolveApiUrl,
-  getGitHubDirectConfig,
-  saveGitHubDirectConfig,
-  clearGitHubDirectConfig,
   hasGitHubDirectConfig,
 } from '../githubDirect';
 import { buildFallbackBlocks } from '../dataTemplate';
@@ -90,10 +85,6 @@ export function AdminConsoleModal({
   const [activityForm, setActivityForm] = useState<Partial<ActivityItem>>({});
   const [isCreatingNewActivity, setIsCreatingNewActivity] = useState(false);
   const [uploadingField, setUploadingField] = useState<string | null>(null);
-  const [ghConfig, setGhConfig] = useState<GitHubDirectConfig>(() => getGitHubDirectConfig());
-  const [ghConfigured, setGhConfigured] = useState<boolean>(() => hasGitHubDirectConfig());
-  const [isGitHubSettingsOpen, setIsGitHubSettingsOpen] = useState<boolean>(false);
-  const [showGhToken, setShowGhToken] = useState<boolean>(false);
 
   const onCloseRef = React.useRef(onClose);
   onCloseRef.current = onClose;
@@ -110,8 +101,6 @@ export function AdminConsoleModal({
 
   React.useEffect(() => {
     if (!isOpen) return;
-    setGhConfig(getGitHubDirectConfig());
-    setGhConfigured(hasGitHubDirectConfig());
     if (initialTab) {
       setActiveTab(initialTab);
     }
@@ -138,10 +127,6 @@ export function AdminConsoleModal({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (isGitHubSettingsOpen) {
-        setIsGitHubSettingsOpen(false);
-        return;
-      }
       const activeTag = document.activeElement?.tagName;
       if (activeTag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag)) {
         (document.activeElement as HTMLElement).blur();
@@ -155,7 +140,7 @@ export function AdminConsoleModal({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, isGitHubSettingsOpen]);
+  }, [isOpen]);
 
   // Sync with initialData when opened or updated
   React.useEffect(() => {
@@ -187,27 +172,6 @@ export function AdminConsoleModal({
     Array.isArray(data.joinNotices) && data.joinNotices.length > 0
       ? data.joinNotices
       : DEFAULT_JOIN_NOTICES;
-
-  const handleSaveGitHubSettings = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const saved = saveGitHubDirectConfig(ghConfig);
-    setGhConfig(saved);
-    const configured = hasGitHubDirectConfig();
-    setGhConfigured(configured);
-    if (configured) {
-      setSaveStatus(`GitHub 연동 설정이 저장되었습니다 (${saved.repo}@${saved.branch}).`);
-      setIsGitHubSettingsOpen(false);
-    } else {
-      setSaveStatus('GitHub Personal Access Token과 저장소(owner/repo)를 올바르게 입력해 주세요.');
-    }
-  };
-
-  const handleClearGitHubSettings = () => {
-    clearGitHubDirectConfig();
-    setGhConfig(getGitHubDirectConfig());
-    setGhConfigured(false);
-    setSaveStatus('GitHub 연동 설정이 초기화되었습니다.');
-  };
 
   // --------------------------------------------------------------------------
   // Image Upload Helper (Canvas Compress <=1600px JPEG 0.82 -> Direct GitHub or /api/upload)
@@ -277,11 +241,8 @@ export function AdminConsoleModal({
         }
       }
 
-      // 3. Serverless (github.io) fallback when no backend & no token configured yet
-      setIsGitHubSettingsOpen(true);
-      setSaveStatus(
-        '정적 호스팅(github.io) 환경입니다. 상단 [GITHUB API] 설정에서 GitHub Token(ghp_...)을 저장한 뒤 다시 업로드해 주세요.'
-      );
+      // 3. Fallback when backend server is unreachable
+      setSaveStatus('백엔드 서버에 연결할 수 없어 사진을 업로드하지 못했습니다.');
     } catch {
       setSaveStatus('사진 처리 중 오류가 발생했습니다.');
     } finally {
@@ -366,11 +327,7 @@ export function AdminConsoleModal({
       typeof rawResult === 'boolean' ? { success: rawResult } : rawResult;
 
     if (result.needsGitHubConfig) {
-      setIsGitHubSettingsOpen(true);
-      setSaveStatus(
-        result.message ||
-          '정적 호스팅(github.io) 환경입니다. 상단 [GITHUB API]에 GitHub Token을 설정한 뒤 다시 저장해 주세요.'
-      );
+      setSaveStatus(result.message || '서버 환경변수 설정을 확인한 뒤 다시 저장해 주세요.');
       return;
     }
 
@@ -432,8 +389,7 @@ export function AdminConsoleModal({
       const parsed: SaveDataResult =
         typeof saveRes === 'boolean' ? { success: saveRes } : saveRes;
       if (parsed.needsGitHubConfig) {
-        setIsGitHubSettingsOpen(true);
-        setSaveStatus(parsed.message || '상단 [GITHUB API]에 GitHub Token을 설정해 주세요.');
+        setSaveStatus(parsed.message || '서버 환경변수 설정을 확인해 주세요.');
       } else {
         setSaveStatus(parsed.message || '기본 데이터로 초기화되었습니다.');
       }
@@ -988,39 +944,30 @@ export function AdminConsoleModal({
       {/* ==================================================================== */}
       {/* TOP BAR: Console Control Header */}
       {/* ==================================================================== */}
-      <header className="border-b border-white/20 bg-black px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4 shrink-0">
-        <div>
-          <h2 className="text-sm sm:text-base font-syne font-bold uppercase tracking-tight text-white flex items-center gap-2.5">
-            <span>NAGA™ MANAGEMENT CONSOLE</span>
-            <span className="text-[10px] font-mono tracking-widest text-white/70 border border-white/30 px-2 py-0.5 bg-white/5">
+      <header className="border-b border-white/20 bg-black px-3.5 sm:px-8 py-3 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 shrink-0">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <h2 className="text-sm sm:text-base font-syne font-bold uppercase tracking-tight text-white flex items-center gap-2 min-w-0">
+            <span className="truncate">NAGA™ MANAGEMENT CONSOLE</span>
+            <span className="text-[10px] font-mono tracking-widest text-white/70 border border-white/30 px-2 py-0.5 bg-white/5 shrink-0">
               ADMIN
             </span>
           </h2>
-          <p className="text-[10px] sm:text-[11px] font-mono text-white/50 tracking-wider mt-0.5">
-            어바웃 · 액티비티 · 히어로 슬라이드 · 리커버리 · 다중 세션 모집 통합 관리
-          </p>
+
+          <button
+            onClick={onClose}
+            aria-label="닫기"
+            className="sm:hidden w-9 h-9 border border-white/20 hover:border-white flex items-center justify-center text-white/70 hover:text-white transition-colors shrink-0"
+          >
+            <X size={18} />
+          </button>
         </div>
 
         {/* Global Action Buttons */}
-        <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap justify-end">
-          <button
-            type="button"
-            onClick={() => setIsGitHubSettingsOpen((prev) => !prev)}
-            title="GitHub 저장소 연동 설정"
-            className={`px-3 py-2 font-mono text-xs tracking-[0.12em] uppercase transition-colors flex items-center gap-1.5 border whitespace-nowrap shrink-0 ${
-              ghConfigured
-                ? 'border-white/50 bg-white/10 text-white hover:bg-white hover:text-black'
-                : 'border-white/25 text-white/70 hover:text-white hover:border-white'
-            }`}
-          >
-            <KeyRound size={13} />
-            <span>{ghConfigured ? 'GITHUB API ✓' : 'GITHUB API'}</span>
-          </button>
-
+        <div className="flex items-center gap-2 sm:gap-2.5 w-full sm:w-auto justify-end">
           <button
             onClick={handleSaveAll}
             disabled={isSaving}
-            className="px-3.5 sm:px-5 py-2 bg-white text-black font-mono text-xs font-bold tracking-[0.18em] uppercase hover:bg-white/90 disabled:opacity-50 transition-all flex items-center gap-2 border border-white active:scale-95 whitespace-nowrap shrink-0"
+            className="flex-1 sm:flex-none px-3.5 sm:px-5 py-2 bg-white text-black font-mono text-xs font-bold tracking-[0.14em] sm:tracking-[0.18em] uppercase hover:bg-white/90 disabled:opacity-50 transition-all flex items-center justify-center gap-2 border border-white active:scale-95 whitespace-nowrap min-h-[38px]"
           >
             <Save size={14} />
             <span>{isSaving ? 'SAVING...' : 'SAVE ALL (전체 저장)'}</span>
@@ -1029,7 +976,7 @@ export function AdminConsoleModal({
           <button
             onClick={handleResetToDefault}
             title="초기 기본 데이터로 되돌리기"
-            className="p-2 border border-white/20 text-white/60 hover:text-white hover:border-white text-xs transition-colors"
+            className="w-9 h-9 sm:w-auto sm:h-auto sm:p-2 border border-white/20 text-white/60 hover:text-white hover:border-white text-xs transition-colors flex items-center justify-center shrink-0"
           >
             <RotateCcw size={15} />
           </button>
@@ -1037,7 +984,7 @@ export function AdminConsoleModal({
           <button
             onClick={onLogout}
             title="관리자 로그아웃"
-            className="flex items-center gap-1.5 px-3 py-2 border border-white/20 text-white/70 hover:text-white hover:border-white text-xs font-mono tracking-wider uppercase transition-colors whitespace-nowrap shrink-0"
+            className="w-9 h-9 sm:w-auto sm:h-auto sm:px-3 sm:py-2 flex items-center justify-center gap-1.5 border border-white/20 text-white/70 hover:text-white hover:border-white text-xs font-mono tracking-wider uppercase transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut size={14} />
             <span className="hidden sm:inline">LOGOUT</span>
@@ -1046,108 +993,12 @@ export function AdminConsoleModal({
           <button
             onClick={onClose}
             aria-label="닫기"
-            className="w-9 h-9 border border-white/20 hover:border-white flex items-center justify-center text-white/70 hover:text-white transition-colors shrink-0"
+            className="hidden sm:flex w-9 h-9 border border-white/20 hover:border-white items-center justify-center text-white/70 hover:text-white transition-colors shrink-0"
           >
             <X size={18} />
           </button>
         </div>
       </header>
-
-      {/* Collapsible GitHub Direct REST API Config Panel (for github.io serverless persistence) */}
-      {isGitHubSettingsOpen && (
-        <form
-          onSubmit={handleSaveGitHubSettings}
-          className="border-b border-white/25 bg-neutral-950 px-4 sm:px-8 py-4 shrink-0 space-y-3"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h3 className="text-xs font-mono font-bold tracking-[0.16em] uppercase text-white flex items-center gap-2">
-                <KeyRound size={13} />
-                <span>GITHUB DIRECT API SETTINGS (정적 호스팅 / GITHUB.IO 직접 연동)</span>
-              </h3>
-              <p className="text-[11px] font-mono text-white/50 mt-0.5">
-                Token은 현재 브라우저에만 저장되며, 사진 업로드와 콘텐츠 저장이 GitHub 저장소에 바로 반영됩니다.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsGitHubSettingsOpen(false)}
-              className="text-[11px] font-mono text-white/50 hover:text-white self-end sm:self-center"
-            >
-              [ 닫기 ]
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 font-mono text-xs items-end">
-            <div className="sm:col-span-5">
-              <label className="block text-[10px] text-white/55 mb-1 uppercase tracking-wider">
-                Personal Access Token (repo 권한 · ghp_...)
-              </label>
-              <div className="relative flex items-center">
-                <input
-                  type={showGhToken ? 'text' : 'password'}
-                  value={ghConfig.token}
-                  onChange={(e) => setGhConfig((prev) => ({ ...prev, token: e.target.value }))}
-                  placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
-                  autoComplete="off"
-                  className="w-full bg-black border border-white/30 focus:border-white p-2 pr-9 text-white text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowGhToken((prev) => !prev)}
-                  className="absolute right-2 text-white/50 hover:text-white"
-                  aria-label="토큰 보기 토글"
-                >
-                  {showGhToken ? <EyeOff size={14} /> : <Eye size={14} />}
-                </button>
-              </div>
-            </div>
-
-            <div className="sm:col-span-3">
-              <label className="block text-[10px] text-white/55 mb-1 uppercase tracking-wider">
-                Repository (owner/repo)
-              </label>
-              <input
-                type="text"
-                value={ghConfig.repo}
-                onChange={(e) => setGhConfig((prev) => ({ ...prev, repo: e.target.value }))}
-                placeholder="jwygallery/NAGA"
-                className="w-full bg-black border border-white/30 focus:border-white p-2 text-white text-xs"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-[10px] text-white/55 mb-1 uppercase tracking-wider">
-                Branch
-              </label>
-              <input
-                type="text"
-                value={ghConfig.branch}
-                onChange={(e) => setGhConfig((prev) => ({ ...prev, branch: e.target.value }))}
-                placeholder="main"
-                className="w-full bg-black border border-white/30 focus:border-white p-2 text-white text-xs"
-              />
-            </div>
-
-            <div className="sm:col-span-2 flex items-center gap-1.5">
-              <button
-                type="submit"
-                className="flex-1 py-2 px-3 bg-white text-black font-bold uppercase tracking-wider hover:bg-white/90 border border-white text-xs transition-colors"
-              >
-                설정 저장
-              </button>
-              <button
-                type="button"
-                onClick={handleClearGitHubSettings}
-                title="저장된 토큰 초기화"
-                className="py-2 px-2.5 border border-white/25 text-white/60 hover:text-white hover:border-white text-xs transition-colors"
-              >
-                초기화
-              </button>
-            </div>
-          </div>
-        </form>
-      )}
 
       {/* Save Notification Banner */}
       {saveStatus && (
