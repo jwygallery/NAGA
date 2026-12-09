@@ -111,7 +111,8 @@ export const DEFAULT_NAGA_DATA: NagaAppData = {
     "recoveryProtocol": "운동 중 전해질 음료 & 운동 후 수제 그릭요거트 제공",
     "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
     "images": [
-      "/uploads/1796807353764_optimize.jpg"
+      "/uploads/1796807353764_optimize.jpg",
+      "/uploads/1796807381217__________-____-1.jpg"
     ],
     "blocks": [
       {
@@ -124,6 +125,12 @@ export const DEFAULT_NAGA_DATA: NagaAppData = {
         "id": "act-04-block-txt-0",
         "type": "text",
         "content": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
+        "caption": ""
+      },
+      {
+        "id": "act-04-block-1796807383254-j9st",
+        "type": "image",
+        "content": "/uploads/1796807381217__________-____-1.jpg",
         "caption": ""
       }
     ]
