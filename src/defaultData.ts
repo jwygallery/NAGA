@@ -152,10 +152,6 @@ export const DEFAULT_NAGA_DATA: NagaAppData = {
   {
     "id": "slide-1796397741673",
     "image": "/uploads/1796397736712_IMG_5584.jpg"
-  },
-  {
-    "id": "slide-1796807474622",
-    "image": "/uploads/1796807473171_pngtree-koreas-renowned-seoraksan-mountain-during-winter-sunset-brown-cliff-seor.jpg"
   }
 ],
   products: DEFAULT_PRODUCTS,
