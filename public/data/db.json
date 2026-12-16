@@ -24,20 +24,27 @@
       "recoveryProtocol": "운동 중 전해질 음료 & 운동 후 수제 그릭요거트 제공",
       "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
       "images": [
-        "/images/activity_04_slide_1.jpg"
+        "/uploads/1797396634517_023________________1__-medium-size.jpg",
+        "/uploads/1797396661331_018________________1__-medium-size.jpg"
       ],
       "blocks": [
         {
           "id": "act-04-block-img-0",
           "type": "image",
-          "content": "/images/activity_04_slide_1.jpg",
-          "caption": "불수사도북 코스"
+          "content": "/uploads/1797396634517_023________________1__-medium-size.jpg",
+          "caption": "도봉산 신선대"
         },
         {
           "id": "act-04-block-txt-0",
           "type": "text",
           "content": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
           "caption": ""
+        },
+        {
+          "id": "act-04-block-1797396662780-rzd2",
+          "type": "image",
+          "content": "/uploads/1797396661331_018________________1__-medium-size.jpg",
+          "caption": "북한산"
         }
       ]
     }
