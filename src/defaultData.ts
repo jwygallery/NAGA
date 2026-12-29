@@ -26,6 +26,14 @@ export const DEFAULT_ABOUT: AboutPageData = {
       "type": "text",
       "content": "NAGA(National Alpine Guard Association)는 서울을 기반으로 아웃도어 활동과 리커버리 문화를 기록하고 실천하는 단체입니다.",
       "caption": ""
+    },
+    {
+      "id": "about-blk-1798517614253-eqom",
+      "type": "text",
+      "content": "NAGA (National Alpine Guard Association) is a Seoul-based collective documenting and practicing outdoor activity and recovery culture.",
+      "caption": "",
+      "align": "left",
+      "textSize": "base"
     }
   ]
 };
