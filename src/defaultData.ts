@@ -127,7 +127,7 @@ export const DEFAULT_NAGA_DATA: NagaAppData = {
         "id": "act-04-block-txt-0",
         "type": "quote",
         "content": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
-        "caption": "유지우",
+        "caption": "",
         "quoteStyle": "bar"
       },
       {
