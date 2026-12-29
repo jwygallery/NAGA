@@ -45,7 +45,7 @@ export const DEFAULT_JOIN_NOTICES: JoinNoticeItem[] = [
     "tag": "OPEN RECRUITMENT · JUL, 2027",
     "title": "2027 SEOUL DO-BUK CHALLENGE",
     "sub": "북한산과 도봉산 등반 (20km · +2,000m 누적고도)",
-    "description": "Dobongsan–Bukhansan Traverse: Route Reference\nLinking Dobongsan (north-to-south) and Bukhansan's main fortress ridge (east-to-west) creates a continuous granite ridgeline across northern Seoul.\n\n전체 소요 시간은 휴식 포함 약 9~12시간 이상이며, 북한산 주능선 구간만 이동 시 약 10.6~15 km (5~7.5시간)입니다. 도봉산역에서 출발해 신선대(자운봉 739.5m)와 우이암(542m)을 거쳐 우이동(북한산우이역)으로 내려온 뒤, 백운대(836m)를 지나 대동문·대남문·비봉능선·족두리봉을 통해 불광역으로 하산합니다.",
+    "description": "Dobongsan–Bukhansan Traverse: Route Reference\nLinking Dobongsan (north-to-south) and Bukhansan's main fortress ridge (east-to-west) creates a continuous granite ridgeline across northern Seoul.\n\n\n전체 소요 시간은 휴식 포함 약 9~12시간 이상이며, 북한산 주능선 구간만 이동 시 약 10.6~15 km (5~7.5시간)입니다. 도봉산역에서 출발해 신선대(자운봉 739.5m)와 우이암(542m)을 거쳐 우이동(북한산우이역)으로 내려온 뒤, 백운대(836m)를 지나 대동문·대남문·비봉능선·족두리봉을 통해 불광역으로 하산합니다.",
     "coursePhoto": "/uploads/1798519306535_dobongsan_bukhansan_course_map.jpg",
     "photoArchiveTag": "COURSE ARCHIVE",
     "photoTrailTag": "2027 SEOUL DO-BUK CHALLENGE · 20km",
