@@ -151,29 +151,29 @@
     }
   ],
   "joinNotice": {
-    "id": "join-from-act-04-1797396707164",
+    "id": "join-from-act-04-1798535405960",
     "isActive": true,
     "tag": "OPEN RECRUITMENT · JUL, 2027",
-    "title": "2027 SEOUL DO-BUK MAIN CHALLENGE",
+    "title": "2027 SEOUL DO-BUK CHALLENGE",
     "sub": "북한산과 도봉산 등반 (20km · +2,000m 누적고도)",
-    "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
-    "coursePhoto": "/uploads/1797396634517_023________________1__-medium-size.jpg",
+    "description": "Dobongsan–Bukhansan Traverse: Route Reference\nLinking Dobongsan (north-to-south) and Bukhansan's main fortress ridge (east-to-west) creates a continuous granite ridgeline across northern Seoul. Subway access at both ends and three built-in bailout gates make it manageable without a car, provided you manage winter daylight and pace.\n\nRoute structure and pacing\nAllow 9–12+ hours total including rests for the full linkup. The Bukhansan main ridge alone covers approximately 10.6–15 km in 5–7.5 hours of moving time depending on your descent branch and footing conditions.\n\nSegment 1 (Dobongsan, N→S): Start at Dobongsan Station (Lines 1·7), enter through Dobong Visitor Center, climb via Podae or Darak Ridge past Sinseondae beside Jaunbong (739.5 m), and drop past Uiam (542 m) to Ui-dong / Bukhansan Ui Station (Ui LRT).\n\nSegment 2 (Bukhansan Main Ridge, E→W): Climb from Baegundae Visitor Center over Harujae to Baegunbong Ammun and Baegundae (836 m), then follow the fortress ridge south and west through Daedongmun, Daenammun, Samobawi, Bibong (560 m), Hyangnobong (535 m), and Jokduribong (331 m) down to Bulgwang Station (Lines 3·6).\n\n전체 소요 시간은 휴식 포함 약 9~12시간 이상이며, 북한산 주능선 구간만 이동 시 약 10.6~15 km (5~7.5시간)입니다. 도봉산역에서 출발해 신선대(자운봉 739.5m)와 우이암(542m)을 거쳐 우이동(북한산우이역)으로 내려온 뒤, 백운대(836m)를 지나 대동문·대남문·비봉능선·족두리봉을 통해 불광역으로 하산합니다.",
+    "coursePhoto": "/uploads/1798519306535_dobongsan_bukhansan_course_map.jpg",
     "photoArchiveTag": "COURSE ARCHIVE",
-    "photoTrailTag": "2027 SEOUL DO-BUK MAIN CHALLENGE · 20km",
-    "targetSession": "2027 SEOUL DO-BUK MAIN CHALLENGE [UPCOMING] - 북한산과 도봉산 등반"
+    "photoTrailTag": "2027 SEOUL DO-BUK CHALLENGE · 20km",
+    "targetSession": "2027 SEOUL DO-BUK CHALLENGE [UPCOMING] - 북한산과 도봉산 등반"
   },
   "joinNotices": [
     {
-      "id": "join-from-act-04-1797396707164",
+      "id": "join-from-act-04-1798535405960",
       "isActive": true,
       "tag": "OPEN RECRUITMENT · JUL, 2027",
-      "title": "2027 SEOUL DO-BUK MAIN CHALLENGE",
+      "title": "2027 SEOUL DO-BUK CHALLENGE",
       "sub": "북한산과 도봉산 등반 (20km · +2,000m 누적고도)",
-      "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
-      "coursePhoto": "/uploads/1797396634517_023________________1__-medium-size.jpg",
+      "description": "Dobongsan–Bukhansan Traverse: Route Reference\nLinking Dobongsan (north-to-south) and Bukhansan's main fortress ridge (east-to-west) creates a continuous granite ridgeline across northern Seoul. Subway access at both ends and three built-in bailout gates make it manageable without a car, provided you manage winter daylight and pace.\n\nRoute structure and pacing\nAllow 9–12+ hours total including rests for the full linkup. The Bukhansan main ridge alone covers approximately 10.6–15 km in 5–7.5 hours of moving time depending on your descent branch and footing conditions.\n\nSegment 1 (Dobongsan, N→S): Start at Dobongsan Station (Lines 1·7), enter through Dobong Visitor Center, climb via Podae or Darak Ridge past Sinseondae beside Jaunbong (739.5 m), and drop past Uiam (542 m) to Ui-dong / Bukhansan Ui Station (Ui LRT).\n\nSegment 2 (Bukhansan Main Ridge, E→W): Climb from Baegundae Visitor Center over Harujae to Baegunbong Ammun and Baegundae (836 m), then follow the fortress ridge south and west through Daedongmun, Daenammun, Samobawi, Bibong (560 m), Hyangnobong (535 m), and Jokduribong (331 m) down to Bulgwang Station (Lines 3·6).\n\n전체 소요 시간은 휴식 포함 약 9~12시간 이상이며, 북한산 주능선 구간만 이동 시 약 10.6~15 km (5~7.5시간)입니다. 도봉산역에서 출발해 신선대(자운봉 739.5m)와 우이암(542m)을 거쳐 우이동(북한산우이역)으로 내려온 뒤, 백운대(836m)를 지나 대동문·대남문·비봉능선·족두리봉을 통해 불광역으로 하산합니다.",
+      "coursePhoto": "/uploads/1798519306535_dobongsan_bukhansan_course_map.jpg",
       "photoArchiveTag": "COURSE ARCHIVE",
-      "photoTrailTag": "2027 SEOUL DO-BUK MAIN CHALLENGE · 20km",
-      "targetSession": "2027 SEOUL DO-BUK MAIN CHALLENGE [UPCOMING] - 북한산과 도봉산 등반"
+      "photoTrailTag": "2027 SEOUL DO-BUK CHALLENGE · 20km",
+      "targetSession": "2027 SEOUL DO-BUK CHALLENGE [UPCOMING] - 북한산과 도봉산 등반"
     }
   ]
 }
