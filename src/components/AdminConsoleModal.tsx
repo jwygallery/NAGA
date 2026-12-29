@@ -35,6 +35,7 @@ import {
   hasGitHubDirectConfig,
 } from '../githubDirect';
 import { buildFallbackBlocks } from '../dataTemplate';
+import { getActivitySlug, getProductSlug } from '../seo';
 import { BlogBlockListEditor } from './BlogBlockListEditor';
 
 function moveArrayItem<T>(list: T[], fromIdx: number, direction: 'up' | 'down'): T[] | null {
@@ -290,6 +291,7 @@ export function AdminConsoleModal({
 
     return {
       id: form.id || `act-${Date.now()}`,
+      slug: typeof form.slug === 'string' && form.slug.trim() ? form.slug.trim() : undefined,
       code: form.code || '[UPCOMING]',
       date: form.date || '2027.01',
       title: (form.title || 'NEW ALPINE ACTIVITY').trim(),
@@ -1106,6 +1108,27 @@ export function AdminConsoleModal({
                         className="w-full bg-black border border-white/35 focus:border-white p-2.5 text-white font-sans"
                       />
                     </div>
+
+                    <div>
+                      <label className="block text-white/75 mb-1">
+                        URL 슬러그 (SEO URL SLUG · 선택)
+                      </label>
+                      <input
+                        type="text"
+                        value={activityForm.slug || ''}
+                        onChange={(e) => updateActivityForm({ slug: e.target.value })}
+                        placeholder="예: dobongsan-bukhansan-traverse (비워두면 제목/ID로 자동 생성)"
+                        className="w-full bg-black border border-white/25 focus:border-white p-2.5 text-white font-mono text-xs"
+                      />
+                      <p className="text-[10px] font-mono text-white/45 mt-1 break-all">
+                        적용 주소: /activities/
+                        {getActivitySlug({
+                          id: activityForm.id || 'activity',
+                          slug: activityForm.slug,
+                          title: activityForm.title || '',
+                        })}
+                      </p>
+                    </div>
                   </div>
 
                   {/* SECTION 2: BLOG BODY BLOCKS (네이버 스마트에디터 스타일 본문 편집기) */}
@@ -1499,6 +1522,25 @@ export function AdminConsoleModal({
                               placeholder="예: 2026.12.28"
                               className="w-full bg-black border border-white/35 focus:border-white p-3 text-white text-xs sm:text-sm font-mono"
                             />
+                          </div>
+
+                          <div>
+                            <label className="block text-white/75 mb-1.5">
+                              URL 슬러그 (SEO URL SLUG · 선택)
+                            </label>
+                            <input
+                              type="text"
+                              value={editingProd.slug || ''}
+                              onChange={(e) =>
+                                handleUpdateProduct(editingProd.id, { slug: e.target.value })
+                              }
+                              placeholder="예: dobongsan-bukhansan-traverse (비워두면 자동 생성)"
+                              className="w-full bg-black border border-white/25 focus:border-white p-2.5 text-white text-xs font-mono"
+                            />
+                            <p className="text-[10px] font-mono text-white/45 mt-1 break-all">
+                              적용 주소: /log/{getProductSlug(editingProd)} · /en/log/
+                              {getProductSlug(editingProd)}
+                            </p>
                           </div>
                         </div>
                       </div>

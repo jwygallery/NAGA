@@ -57,7 +57,7 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
   {
     "id": "prod-01",
     "code": "[Product 01]",
-    "name": "편의점에서 단백질 챙기기 1탄",
+    "name": "편의점에서 단백질 챙기기",
     "category": "July, 06, 2026",
     "image": "/uploads/1797396253732_images.jpg",
     "spec": " 30g 단백질 / 휴대용 파우치 규격",
@@ -353,6 +353,9 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
           return {
             ...prod,
+            ...(typeof prod.slug === 'string' && prod.slug.trim()
+              ? { slug: prod.slug.trim() }
+              : {}),
             subtitle: resolvedSubtitle,
             usage: resolvedSubtitle,
             image: mainImage,
@@ -406,6 +409,9 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
           return {
             ...act,
+            ...(typeof act.slug === 'string' && act.slug.trim()
+              ? { slug: act.slug.trim() }
+              : {}),
             description: resolvedDescription,
             images: normalizedImages,
             blocks: resolvedBlocks,

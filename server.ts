@@ -8,6 +8,12 @@ import { fileURLToPath } from 'url';
 import QRCode from 'qrcode';
 import { DEFAULT_NAGA_DATA, normalizeNagaData } from './src/defaultData.js';
 import { cleanGitHubRepoInput, generateDefaultDataTsContent } from './src/dataTemplate.js';
+import {
+  parseAppRoute,
+  resolvePageSeo,
+  injectSeoIntoHtml,
+  buildSitemapXml,
+} from './src/seo.js';
 import type { NagaAppData } from './src/types.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -642,6 +648,7 @@ async function syncDatabaseToGitHub(reason: string, includeAppSourceFiles = fals
         'src/index.css',
         'src/types.ts',
         'src/dataTemplate.ts',
+        'src/seo.ts',
         'src/githubDirect.ts',
         'src/App.tsx',
         'src/components/AdminLoginModal.tsx',
@@ -1391,6 +1398,55 @@ app.all('/api/*', (_req, res) => {
   return res.status(404).json({ success: false, message: '요청하신 API 경로를 찾을 수 없습니다.' });
 });
 
+const SAFE_HOST_RE = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/;
+
+function resolveRequestOrigin(req: express.Request): string {
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim();
+  const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const proto = rawProto === 'http' ? 'http' : 'https';
+  if (SAFE_HOST_RE.test(rawHost)) {
+    return `${proto}://${rawHost}`;
+  }
+  const appUrl = (process.env.APP_URL || '').trim();
+  if (appUrl && appUrl !== 'MY_APP_URL') {
+    try {
+      const parsed = new URL(appUrl);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {}
+  }
+  return '';
+}
+
+// SEO endpoints: /robots.txt and dynamic /sitemap.xml with ko/en hreflang alternates
+app.get('/robots.txt', (req, res) => {
+  const origin = resolveRequestOrigin(req);
+  const lines = ['User-agent: *', 'Allow: /', 'Disallow: /api/'];
+  if (origin) {
+    lines.push('', `Sitemap: ${origin}/sitemap.xml`);
+  }
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  return res.send(`${lines.join('\n')}\n`);
+});
+
+app.get('/sitemap.xml', async (req, res) => {
+  if (initialStartupSyncPromise) {
+    await initialStartupSyncPromise.catch(() => {});
+  }
+  const origin = resolveRequestOrigin(req);
+  const xml = buildSitemapXml(readDatabase(), origin);
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  return res.send(xml);
+});
+
 // ============================================================================
 // SERVER INITIALIZATION (Vite in dev, static in prod)
 // ============================================================================
@@ -1410,16 +1466,39 @@ async function startServer() {
         hmr: process.env.DISABLE_HMR !== 'true',
         ws: { server: httpServer },
       },
-      appType: 'spa',
+      appType: 'custom',
     });
     app.use(vite.middlewares);
+
+    const devIndexPath = path.join(__dirname, 'index.html');
+    app.get('*', async (req, res, next) => {
+      const reqPath = req.path || '/';
+      if (/\.[a-zA-Z0-9]{1,8}$/.test(reqPath) && !reqPath.endsWith('.html')) {
+        return next();
+      }
+      try {
+        if (initialStartupSyncPromise) {
+          await initialStartupSyncPromise.catch(() => {});
+        }
+        const rawHtml = fs.readFileSync(devIndexPath, 'utf-8');
+        const transformedHtml = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const origin = resolveRequestOrigin(req);
+        const route = parseAppRoute(reqPath, '');
+        const seo = resolvePageSeo(route, readDatabase(), origin);
+        const finalHtml = injectSeoIntoHtml(transformedHtml, seo);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.end(finalHtml);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        return next(err);
+      }
+    });
   } else {
     const distDir = path.join(__dirname, 'dist');
     const distIndexPath = path.join(distDir, 'index.html');
     const rawDistIndexHtml = fs.existsSync(distIndexPath)
       ? fs.readFileSync(distIndexPath, 'utf-8')
       : '';
-    const SAFE_HOST_RE = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/;
 
     app.use(
       '/assets',
@@ -1436,39 +1515,23 @@ async function startServer() {
         index: false,
       })
     );
-    app.get('*', (req, res) => {
+    app.get('*', async (req, res) => {
       res.setHeader('Cache-Control', 'no-cache');
       if (!rawDistIndexHtml) {
         return res.sendFile(distIndexPath);
       }
 
-      const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
-        .split(',')[0]
-        .trim();
-      const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
-        .split(',')[0]
-        .trim()
-        .toLowerCase();
-      const proto = rawProto === 'http' ? 'http' : 'https';
-      const origin = SAFE_HOST_RE.test(rawHost) ? `${proto}://${rawHost}` : '';
-
-      if (origin) {
-        const ogImagePath = '/assets/aistudio/IMG_0423_817b9be8.jpeg';
-        const absoluteOgImage = `${origin}${ogImagePath}`;
-        const htmlWithAbsoluteOg = rawDistIndexHtml
-          .replace(
-            /(<meta\s+(?:property="og:image"|name="twitter:image")\s+content=")\/assets\/aistudio\/IMG_0423_817b9be8\.jpeg(")/g,
-            `$1${absoluteOgImage}$2`
-          )
-          .replace(
-            '<meta property="og:type" content="website" />',
-            `<meta property="og:type" content="website" />\n    <meta property="og:url" content="${origin}/" />`
-          );
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        return res.send(htmlWithAbsoluteOg);
+      if (initialStartupSyncPromise) {
+        await initialStartupSyncPromise.catch(() => {});
       }
 
-      return res.sendFile(distIndexPath);
+      const origin = resolveRequestOrigin(req);
+      const route = parseAppRoute(req.path || '/', '');
+      const seo = resolvePageSeo(route, readDatabase(), origin);
+      const htmlWithSeo = injectSeoIntoHtml(rawDistIndexHtml, seo);
+
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.send(htmlWithSeo);
     });
   }
 

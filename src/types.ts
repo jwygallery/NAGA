@@ -1,5 +1,6 @@
 export interface ActivityItem {
   id: string;
+  slug?: string;
   code: string;
   date: string;
   title: string;
@@ -52,6 +53,7 @@ export interface AboutPageData {
 
 export interface ProductItem {
   id: string;
+  slug?: string;
   code?: string;
   name: string;
   subtitle?: string;

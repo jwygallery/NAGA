@@ -276,6 +276,9 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
           return {
             ...prod,
+            ...(typeof prod.slug === 'string' && prod.slug.trim()
+              ? { slug: prod.slug.trim() }
+              : {}),
             subtitle: resolvedSubtitle,
             usage: resolvedSubtitle,
             image: mainImage,
@@ -329,6 +332,9 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
           return {
             ...act,
+            ...(typeof act.slug === 'string' && act.slug.trim()
+              ? { slug: act.slug.trim() }
+              : {}),
             description: resolvedDescription,
             images: normalizedImages,
             blocks: resolvedBlocks,

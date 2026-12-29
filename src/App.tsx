@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useId, useRef, useCallback } from 'react';
 import { ChevronLeft, ChevronRight, ArrowLeft, ArrowRight, Check, Edit2 } from 'lucide-react';
 import { DEFAULT_ABOUT, DEFAULT_NAGA_DATA, DEFAULT_JOIN_NOTICES, normalizeNagaData } from './defaultData';
-import { AboutPageData, ActivityItem, ProductItem, JoinNoticeItem, NagaAppData, RecoveryContentBlock } from './types';
+import { AboutPageData, ActivityItem, ProductItem, JoinNoticeItem, NagaAppData } from './types';
 import { buildFallbackBlocks } from './dataTemplate';
 import { AdminLoginModal } from './components/AdminLoginModal';
 import { AdminConsoleModal, AdminTab, SaveDataResult } from './components/AdminConsoleModal';
@@ -13,56 +13,81 @@ import {
   commitDataViaGitHubDirect,
   fetchLatestDbFromGitHubDirect,
 } from './githubDirect';
+import {
+  Locale,
+  ViewMode,
+  ParsedAppRoute,
+  PageSeoMetadata,
+  parseAppRoute,
+  buildAppPath,
+  getActivitySlug,
+  getProductSlug,
+  findActivityByKey,
+  findProductByKey,
+  findJoinSessionByKey,
+  resolvePageSeo,
+} from './seo';
 
-// View type definition for SPA View Swap
-type ViewMode = 'home' | 'about' | 'activities' | 'log' | 'join';
+const APP_BASE_URL = (import.meta.env.BASE_URL || '/').trim() || '/';
 
-interface ParsedHashRoute {
-  view: ViewMode;
-  activityId: string | null;
-  productId: string | null;
-  joinSessionId: string | null;
+function upsertMetaTag(attrName: 'name' | 'property', attrValue: string, content: string) {
+  let el = document.head.querySelector(`meta[${attrName}="${attrValue}"]`) as HTMLMetaElement | null;
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attrName, attrValue);
+    document.head.appendChild(el);
+  }
+  el.setAttribute('content', content);
 }
 
-function parseHashRoute(rawHash: string): ParsedHashRoute {
-  const clean = (rawHash || '').replace(/^#\/?/, '').split('?')[0].trim();
-  if (!clean) {
-    return { view: 'home', activityId: null, productId: null, joinSessionId: null };
+function upsertLinkTag(rel: string, href: string, hreflang?: string) {
+  const selector = hreflang
+    ? `link[rel="${rel}"][hreflang="${hreflang}"]`
+    : `link[rel="${rel}"]:not([hreflang])`;
+  let el = document.head.querySelector(selector) as HTMLLinkElement | null;
+  if (!el) {
+    el = document.createElement('link');
+    el.setAttribute('rel', rel);
+    if (hreflang) el.setAttribute('hreflang', hreflang);
+    document.head.appendChild(el);
   }
-
-  const segments = clean
-    .split('/')
-    .map((seg) => {
-      try {
-        return decodeURIComponent(seg.trim());
-      } catch {
-        return seg.trim();
-      }
-    })
-    .filter(Boolean);
-
-  const section = (segments[0] || '').toLowerCase();
-  const itemId = segments[1] || null;
-
-  if (section === 'about') {
-    return { view: 'about', activityId: null, productId: null, joinSessionId: null };
-  }
-  if (section === 'activities') {
-    return { view: 'activities', activityId: itemId, productId: null, joinSessionId: null };
-  }
-  if (section === 'log' || section === 'recovery') {
-    return { view: 'log', activityId: null, productId: itemId, joinSessionId: null };
-  }
-  if (section === 'join') {
-    return { view: 'join', activityId: null, productId: null, joinSessionId: itemId };
-  }
-
-  return { view: 'home', activityId: null, productId: null, joinSessionId: null };
+  el.setAttribute('href', href);
 }
 
-function normalizeHashTarget(hash: string): string {
-  if (!hash || hash === '#') return '#/';
-  return hash.startsWith('#') ? hash : `#${hash}`;
+function applyClientPageSeo(seo: PageSeoMetadata) {
+  if (typeof document === 'undefined') return;
+  document.documentElement.lang = seo.locale;
+  document.title = seo.title;
+
+  upsertMetaTag('name', 'description', seo.description);
+  upsertMetaTag('property', 'og:title', seo.title);
+  upsertMetaTag('property', 'og:description', seo.description);
+  upsertMetaTag('property', 'og:type', seo.ogType);
+  upsertMetaTag('property', 'og:url', seo.ogUrl);
+  upsertMetaTag('property', 'og:locale', seo.ogLocale);
+  upsertMetaTag('property', 'og:locale:alternate', seo.ogLocaleAlternate);
+  upsertMetaTag('property', 'og:image', seo.imageUrl);
+  upsertMetaTag('property', 'og:image:alt', seo.imageAlt);
+  upsertMetaTag('name', 'twitter:title', seo.title);
+  upsertMetaTag('name', 'twitter:description', seo.description);
+  upsertMetaTag('name', 'twitter:image', seo.imageUrl);
+  upsertMetaTag('name', 'twitter:image:alt', seo.imageAlt);
+
+  upsertLinkTag('canonical', seo.canonicalUrl);
+  upsertLinkTag('alternate', seo.hreflangKo, 'ko');
+  upsertLinkTag('alternate', seo.hreflangEn, 'en');
+  upsertLinkTag('alternate', seo.hreflangDefault, 'x-default');
+
+  let jsonLdEl =
+    (document.getElementById('naga-json-ld') as HTMLScriptElement | null) ||
+    (document.head.querySelector('script[type="application/ld+json"]') as HTMLScriptElement | null);
+  if (!jsonLdEl) {
+    jsonLdEl = document.createElement('script');
+    jsonLdEl.id = 'naga-json-ld';
+    jsonLdEl.type = 'application/ld+json';
+    document.head.appendChild(jsonLdEl);
+  }
+  jsonLdEl.textContent = JSON.stringify(seo.jsonLd, null, 2);
 }
 
 interface SubViewFooterProps {
@@ -95,17 +120,30 @@ function SubViewFooter({ isAdminLoggedIn, onAdminClick }: SubViewFooterProps) {
 
 
 export default function App() {
-  const [initialRoute] = useState<ParsedHashRoute>(() =>
+  const [initialRoute] = useState<ParsedAppRoute>(() =>
     typeof window !== 'undefined'
-      ? parseHashRoute(window.location.hash)
-      : { view: 'home', activityId: null, productId: null, joinSessionId: null }
+      ? parseAppRoute(window.location.pathname, window.location.hash, APP_BASE_URL)
+      : {
+          locale: 'ko',
+          view: 'home',
+          activityKey: null,
+          productKey: null,
+          joinSessionKey: null,
+          isLegacyHash: false,
+          isLegacyRecovery: false,
+        }
   );
 
+  const [locale, setLocale] = useState<Locale>(initialRoute.locale);
   const [currentView, setCurrentView] = useState<ViewMode>(initialRoute.view);
   const [activeSlide, setActiveSlide] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
-  const [selectedActivityId, setSelectedActivityId] = useState<string | null>(initialRoute.activityId);
-  const [selectedProductId, setSelectedProductId] = useState<string | null>(initialRoute.productId);
+  const [selectedActivityKey, setSelectedActivityKey] = useState<string | null>(
+    initialRoute.activityKey
+  );
+  const [selectedProductKey, setSelectedProductKey] = useState<string | null>(
+    initialRoute.productKey
+  );
 
   // Central Application Data with Server & Cache Sync
   const [appData, setAppData] = useState<NagaAppData>(() => {
@@ -184,12 +222,16 @@ export default function App() {
   const ACTIVITIES_DATA = appData.activities;
   const HERO_SLIDES = appData.heroSlides;
   const PRODUCTS_DATA = appData.products;
-  const selectedActivity: ActivityItem | null =
-    ACTIVITIES_DATA.find((a) => a.id === selectedActivityId) || null;
-  const selectedProduct: ProductItem | null =
-    PRODUCTS_DATA.find((p) => p.id === selectedProductId) || null;
+  const selectedActivity: ActivityItem | null = findActivityByKey(
+    ACTIVITIES_DATA,
+    selectedActivityKey
+  );
+  const selectedProduct: ProductItem | null = findProductByKey(
+    PRODUCTS_DATA,
+    selectedProductKey
+  );
 
-  // Multi-Session Recruitment List (active sessions shown as tabs in 3. JOIN)
+  // Multi-Session Recruitment List (active sessions shown as tabs in JOIN)
   const allJoinNotices: JoinNoticeItem[] =
     Array.isArray(appData.joinNotices) && appData.joinNotices.length > 0
       ? appData.joinNotices
@@ -204,44 +246,132 @@ export default function App() {
   );
   defaultJoinSessionIdRef.current = activeJoinSessions[0]?.id || 'join-session-taebaek';
 
-  const [selectedJoinSessionId, setSelectedJoinSessionId] = useState<string>(
-    () => initialRoute.joinSessionId || activeJoinSessions[0]?.id || 'join-session-taebaek'
+  const [selectedJoinSessionKey, setSelectedJoinSessionKey] = useState<string | null>(
+    () => initialRoute.joinSessionKey
   );
 
-  // Keep selectedJoinSessionId valid when sessions are added/toggled
+  // Keep selectedJoinSessionKey valid when sessions are added/toggled
   const currentJoinSession: JoinNoticeItem =
-    activeJoinSessions.find((s) => s.id === selectedJoinSessionId) || activeJoinSessions[0];
+    findJoinSessionByKey(activeJoinSessions, selectedJoinSessionKey) || activeJoinSessions[0];
 
-  // Bidirectional Hash Routing Synchronization
-  const syncStateFromHash = useCallback(() => {
-    const route = parseHashRoute(window.location.hash);
+  // Bidirectional History API Routing Synchronization (with legacy /#/... & /recovery auto-migration)
+  const syncStateFromLocation = useCallback(() => {
+    const route = parseAppRoute(window.location.pathname, window.location.hash, APP_BASE_URL);
+    setLocale(route.locale);
     setCurrentView(route.view);
-    setSelectedActivityId(route.activityId);
-    setSelectedProductId(route.productId);
+    setSelectedActivityKey(route.activityKey);
+    setSelectedProductKey(route.productKey);
+    setSelectedJoinSessionKey(route.joinSessionKey);
     if (route.view === 'join') {
-      setSelectedJoinSessionId(route.joinSessionId || defaultJoinSessionIdRef.current);
       setFormSubmitted(false);
       setFormError('');
+    }
+    if (route.isLegacyHash || route.isLegacyRecovery) {
+      const slug =
+        route.view === 'activities'
+          ? route.activityKey
+          : route.view === 'log'
+          ? route.productKey
+          : route.view === 'join'
+          ? route.joinSessionKey
+          : null;
+      const migratedPath = buildAppPath(route.view, {
+        locale: route.locale,
+        slug,
+        baseUrl: APP_BASE_URL,
+      });
+      try {
+        window.history.replaceState(null, '', migratedPath);
+      } catch {}
     }
     window.scrollTo(0, 0);
   }, []);
 
   useEffect(() => {
-    window.addEventListener('hashchange', syncStateFromHash);
-    return () => {
-      window.removeEventListener('hashchange', syncStateFromHash);
-    };
-  }, [syncStateFromHash]);
-
-  const navigateToHash = (targetHash: string) => {
-    const normalizedTarget = normalizeHashTarget(targetHash);
-    const currentNormalized = normalizeHashTarget(window.location.hash);
-    if (currentNormalized === normalizedTarget) {
-      syncStateFromHash();
-      return;
+    if (initialRoute.isLegacyHash || initialRoute.isLegacyRecovery) {
+      const slug =
+        initialRoute.view === 'activities'
+          ? initialRoute.activityKey
+          : initialRoute.view === 'log'
+          ? initialRoute.productKey
+          : initialRoute.view === 'join'
+          ? initialRoute.joinSessionKey
+          : null;
+      const migratedPath = buildAppPath(initialRoute.view, {
+        locale: initialRoute.locale,
+        slug,
+        baseUrl: APP_BASE_URL,
+      });
+      try {
+        window.history.replaceState(null, '', migratedPath);
+      } catch {}
     }
-    window.location.hash = normalizedTarget;
-  };
+
+    window.addEventListener('popstate', syncStateFromLocation);
+    window.addEventListener('hashchange', syncStateFromLocation);
+    return () => {
+      window.removeEventListener('popstate', syncStateFromLocation);
+      window.removeEventListener('hashchange', syncStateFromLocation);
+    };
+  }, [initialRoute, syncStateFromLocation]);
+
+  const navigateToPath = useCallback(
+    (targetPath: string) => {
+      const currentFull = `${window.location.pathname}${window.location.hash}`;
+      if (currentFull === targetPath) {
+        syncStateFromLocation();
+        return;
+      }
+      try {
+        window.history.pushState(null, '', targetPath);
+      } catch {
+        window.location.assign(targetPath);
+        return;
+      }
+      syncStateFromLocation();
+    },
+    [syncStateFromLocation]
+  );
+
+  const handleSpaLinkClick = useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>, targetPath: string) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+        return;
+      }
+      e.preventDefault();
+      navigateToPath(targetPath);
+    },
+    [navigateToPath]
+  );
+
+  // Per-page dynamic SEO metadata (title, description, og:url, canonical, hreflang, JSON-LD)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const activeRoute: ParsedAppRoute = {
+      locale,
+      view: currentView,
+      activityKey: selectedActivityKey,
+      productKey: selectedProductKey,
+      joinSessionKey: selectedJoinSessionKey,
+      isLegacyHash: false,
+      isLegacyRecovery: false,
+    };
+    const seo = resolvePageSeo(activeRoute, appData, window.location.origin, APP_BASE_URL);
+    applyClientPageSeo(seo);
+  }, [
+    locale,
+    currentView,
+    selectedActivityKey,
+    selectedProductKey,
+    selectedJoinSessionKey,
+    appData,
+  ]);
+
+  const homeHref = buildAppPath('home', { locale, baseUrl: APP_BASE_URL });
+  const aboutHref = buildAppPath('about', { locale, baseUrl: APP_BASE_URL });
+  const activitiesHref = buildAppPath('activities', { locale, baseUrl: APP_BASE_URL });
+  const logHref = buildAppPath('log', { locale, baseUrl: APP_BASE_URL });
+  const joinHref = buildAppPath('join', { locale, baseUrl: APP_BASE_URL });
 
   // Keep activeSlide in bounds if slides are deleted
   useEffect(() => {
@@ -529,11 +659,12 @@ export default function App() {
         className="sticky top-0 z-50 bg-black/95 backdrop-blur-md border-b border-white/20 transition-colors w-full"
       >
         <div className="w-full max-w-7xl mx-auto sm:px-8 sm:pt-5 sm:pb-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between">
-          {/* Font Logo (Left-aligned, clickable to return to Home View) */}
+          {/* Font Logo (Left-aligned, clickable link to return to Home View) */}
           <div className="px-3.5 pt-5 pb-2.5 sm:p-0 flex items-center justify-start">
-            <button
+            <a
               id="brand-logo-btn"
-              onClick={() => navigateToHash('#/')}
+              href={homeHref}
+              onClick={(e) => handleSpaLinkClick(e, homeHref)}
               className="group text-left focus:outline-none shrink-0 flex items-baseline"
               aria-label="NAGA Home"
             >
@@ -543,18 +674,20 @@ export default function App() {
               <span className="text-xs sm:text-sm font-sans text-white/90 align-top ml-0.5 leading-none">
                 ™
               </span>
-            </button>
+            </a>
           </div>
 
-          {/* Navigation Menu: ABOUT ACTIVITIES RECOVERY JOIN */}
+          {/* Navigation Menu: ABOUT ACTIVITIES LOG JOIN */}
           <nav
             id="naga-navigation"
             aria-label="Main Navigation"
             className="w-full sm:w-auto px-2 sm:px-0 pb-1.5 sm:pb-0 flex items-center justify-between sm:justify-end gap-1 sm:gap-2 font-mono text-[11px] sm:text-xs tracking-[0.08em] sm:tracking-[0.16em] shrink-0"
           >
-            <button
+            <a
               id="nav-about-btn"
-              onClick={() => navigateToHash('#/about')}
+              href={aboutHref}
+              onClick={(e) => handleSpaLinkClick(e, aboutHref)}
+              aria-current={currentView === 'about' ? 'page' : undefined}
               className={`px-2 sm:px-3.5 py-1.5 sm:py-2 uppercase transition-all border border-transparent min-h-[38px] sm:min-h-[42px] flex items-center justify-center whitespace-nowrap shrink-0 ${
                 currentView === 'about'
                   ? 'bg-white text-black font-semibold border-white'
@@ -562,11 +695,13 @@ export default function App() {
               }`}
             >
               ABOUT
-            </button>
+            </a>
 
-            <button
+            <a
               id="nav-activities-btn"
-              onClick={() => navigateToHash('#/activities')}
+              href={activitiesHref}
+              onClick={(e) => handleSpaLinkClick(e, activitiesHref)}
+              aria-current={currentView === 'activities' ? 'page' : undefined}
               className={`px-2 sm:px-3.5 py-1.5 sm:py-2 uppercase transition-all border border-transparent min-h-[38px] sm:min-h-[42px] flex items-center justify-center whitespace-nowrap shrink-0 ${
                 currentView === 'activities'
                   ? 'bg-white text-black font-semibold border-white'
@@ -574,11 +709,13 @@ export default function App() {
               }`}
             >
               ACTIVITIES
-            </button>
+            </a>
 
-            <button
+            <a
               id="nav-log-btn"
-              onClick={() => navigateToHash('#/log')}
+              href={logHref}
+              onClick={(e) => handleSpaLinkClick(e, logHref)}
+              aria-current={currentView === 'log' ? 'page' : undefined}
               className={`px-2 sm:px-3.5 py-1.5 sm:py-2 uppercase transition-all border border-transparent min-h-[38px] sm:min-h-[42px] flex items-center justify-center whitespace-nowrap shrink-0 ${
                 currentView === 'log'
                   ? 'bg-white text-black font-semibold border-white'
@@ -586,11 +723,13 @@ export default function App() {
               }`}
             >
               LOG
-            </button>
+            </a>
 
-            <button
+            <a
               id="nav-join-btn"
-              onClick={() => navigateToHash('#/join')}
+              href={joinHref}
+              onClick={(e) => handleSpaLinkClick(e, joinHref)}
+              aria-current={currentView === 'join' ? 'page' : undefined}
               className={`px-2 sm:px-3.5 py-1.5 sm:py-2 uppercase transition-all border border-transparent min-h-[38px] sm:min-h-[42px] flex items-center justify-center whitespace-nowrap shrink-0 ${
                 currentView === 'join'
                   ? 'bg-white text-black font-semibold border-white'
@@ -598,7 +737,7 @@ export default function App() {
               }`}
             >
               JOIN
-            </button>
+            </a>
           </nav>
         </div>
       </header>
@@ -834,14 +973,14 @@ export default function App() {
                   >
                     {/* Top Back Navigation */}
                     <div className="mb-6 sm:mb-8 flex items-center justify-between gap-3">
-                      <button
-                        type="button"
-                        onClick={() => navigateToHash('#/activities')}
+                      <a
+                        href={activitiesHref}
+                        onClick={(e) => handleSpaLinkClick(e, activitiesHref)}
                         className="text-xs font-mono tracking-[0.18em] uppercase text-white/70 hover:text-black hover:bg-white border border-white/30 px-4 py-2 hover:border-white transition-colors min-h-[44px] flex items-center gap-2 whitespace-nowrap shrink-0"
                       >
                         <ArrowLeft size={13} />
                         <span>BACK TO ACTIVITIES</span>
-                      </button>
+                      </a>
 
                       {isAdminLoggedIn && (
                         <button
@@ -917,14 +1056,14 @@ export default function App() {
 
                     {/* Bottom Back Button */}
                     <div className="mt-12 sm:mt-16 pt-8 border-t border-white/20">
-                      <button
-                        type="button"
-                        onClick={() => navigateToHash('#/activities')}
-                        className="w-full sm:w-auto px-6 py-3.5 border border-white/40 hover:border-white hover:bg-white hover:text-black text-white font-mono text-xs font-bold tracking-[0.18em] uppercase transition-colors flex items-center justify-center gap-2 min-h-[44px]"
+                      <a
+                        href={activitiesHref}
+                        onClick={(e) => handleSpaLinkClick(e, activitiesHref)}
+                        className="w-full sm:w-auto sm:inline-flex px-6 py-3.5 border border-white/40 hover:border-white hover:bg-white hover:text-black text-white font-mono text-xs font-bold tracking-[0.18em] uppercase transition-colors flex items-center justify-center gap-2 min-h-[44px]"
                       >
                         <ArrowLeft size={13} />
                         <span>BACK TO ACTIVITIES</span>
-                      </button>
+                      </a>
                     </div>
                   </article>
                 );
@@ -943,40 +1082,48 @@ export default function App() {
 
                 {/* Chronological Card List */}
                 <div className="space-y-3 sm:space-y-4">
-                  {ACTIVITIES_DATA.map((act) => (
-                    <div
-                      key={act.id}
-                      id={`activity-card-${act.id}`}
-                      onClick={() => navigateToHash(`#/activities/${encodeURIComponent(act.id)}`)}
-                      className="group cursor-pointer border border-white/20 hover:border-white bg-black p-4 sm:p-7 transition-all duration-200 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 active:border-white/80"
-                    >
-                      <div className="flex-1 space-y-1.5 sm:space-y-2">
-                        <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-                          <span className="font-mono text-xs font-semibold tracking-[0.18em] text-white border border-white/40 px-2 sm:px-2.5 py-0.5 bg-white/5 tabular-nums">
-                            {act.code}
-                          </span>
-                          {act.date && (
-                            <span className="font-mono text-xs text-white/80 tracking-[0.14em] uppercase tabular-nums">
-                              {act.date}
+                  {ACTIVITIES_DATA.map((act) => {
+                    const actHref = buildAppPath('activities', {
+                      locale,
+                      slug: getActivitySlug(act),
+                      baseUrl: APP_BASE_URL,
+                    });
+                    return (
+                      <a
+                        key={act.id}
+                        id={`activity-card-${act.id}`}
+                        href={actHref}
+                        onClick={(e) => handleSpaLinkClick(e, actHref)}
+                        className="group cursor-pointer border border-white/20 hover:border-white bg-black p-4 sm:p-7 transition-all duration-200 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 active:border-white/80"
+                      >
+                        <div className="flex-1 space-y-1.5 sm:space-y-2">
+                          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+                            <span className="font-mono text-xs font-semibold tracking-[0.18em] text-white border border-white/40 px-2 sm:px-2.5 py-0.5 bg-white/5 tabular-nums">
+                              {act.code}
                             </span>
-                          )}
-                          <span className="text-white/30">·</span>
-                          <span className="font-mono text-xs text-white/60 tracking-[0.14em] uppercase tabular-nums">
-                            {act.distance}
-                          </span>
+                            {act.date && (
+                              <span className="font-mono text-xs text-white/80 tracking-[0.14em] uppercase tabular-nums">
+                                {act.date}
+                              </span>
+                            )}
+                            <span className="text-white/30">·</span>
+                            <span className="font-mono text-xs text-white/60 tracking-[0.14em] uppercase tabular-nums">
+                              {act.distance}
+                            </span>
+                          </div>
+
+                          <h3 className="text-base sm:text-xl font-syne font-bold tracking-tight text-white group-hover:text-white/90">
+                            {act.title}
+                          </h3>
                         </div>
 
-                        <h3 className="text-base sm:text-xl font-syne font-bold tracking-tight text-white group-hover:text-white/90">
-                          {act.title}
-                        </h3>
-                      </div>
-
-                      <div className="flex items-center gap-2 sm:gap-3 self-end md:self-center font-mono text-xs tracking-[0.18em] uppercase text-white/70 group-hover:text-white py-1 whitespace-nowrap shrink-0">
-                        <span>READ POST</span>
-                        <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
-                      </div>
-                    </div>
-                  ))}
+                        <div className="flex items-center gap-2 sm:gap-3 self-end md:self-center font-mono text-xs tracking-[0.18em] uppercase text-white/70 group-hover:text-white py-1 whitespace-nowrap shrink-0">
+                          <span>READ POST</span>
+                          <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
+                        </div>
+                      </a>
+                    );
+                  })}
                 </div>
               </>
             )}
@@ -1028,14 +1175,14 @@ export default function App() {
                   >
                     {/* Top Back & Admin Edit Navigation */}
                     <div className="mb-6 sm:mb-8 flex items-center justify-between gap-3">
-                      <button
-                        type="button"
-                        onClick={() => navigateToHash('#/log')}
+                      <a
+                        href={logHref}
+                        onClick={(e) => handleSpaLinkClick(e, logHref)}
                         className="text-xs font-mono tracking-[0.18em] uppercase text-white/70 hover:text-black hover:bg-white border border-white/30 px-4 py-2 hover:border-white transition-colors min-h-[44px] flex items-center gap-2 whitespace-nowrap shrink-0"
                       >
                         <ArrowLeft size={13} />
                         <span>BACK TO LOG</span>
-                      </button>
+                      </a>
 
                       {isAdminLoggedIn && (
                         <button
@@ -1071,14 +1218,14 @@ export default function App() {
 
                     {/* Bottom Back Button */}
                     <div className="mt-12 sm:mt-16 pt-8 border-t border-white/20">
-                      <button
-                        type="button"
-                        onClick={() => navigateToHash('#/log')}
-                        className="w-full sm:w-auto px-6 py-3.5 border border-white/40 hover:border-white hover:bg-white hover:text-black text-white font-mono text-xs font-bold tracking-[0.18em] uppercase transition-colors flex items-center justify-center gap-2 min-h-[44px]"
+                      <a
+                        href={logHref}
+                        onClick={(e) => handleSpaLinkClick(e, logHref)}
+                        className="w-full sm:w-auto sm:inline-flex px-6 py-3.5 border border-white/40 hover:border-white hover:bg-white hover:text-black text-white font-mono text-xs font-bold tracking-[0.18em] uppercase transition-colors flex items-center justify-center gap-2 min-h-[44px]"
                       >
                         <ArrowLeft size={13} />
                         <span>BACK TO LOG</span>
-                      </button>
+                      </a>
                     </div>
                   </article>
                 );
@@ -1102,46 +1249,56 @@ export default function App() {
                       prod.subtitle !== undefined
                         ? prod.subtitle
                         : prod.usage || prod.category || '';
+                    const prodHref = buildAppPath('log', {
+                      locale,
+                      slug: getProductSlug(prod),
+                      baseUrl: APP_BASE_URL,
+                    });
                     return (
                       <article
                         key={prod.id}
                         id={`product-card-${prod.id}`}
-                        onClick={() => navigateToHash(`#/log/${encodeURIComponent(prod.id)}`)}
-                        className="cursor-pointer border border-white/20 hover:border-white bg-black flex flex-col transition-all duration-300 group"
+                        className="border border-white/20 hover:border-white bg-black flex flex-col transition-all duration-300 group"
                       >
-                        {/* 대표사진 (Cover Photo on Top) */}
-                        <div className="relative w-full aspect-[4/3] bg-zinc-900 overflow-hidden border-b border-white/20">
-                          <img
-                            src={resolveAssetUrl(prod.image)}
-                            alt={prod.name}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                            loading="lazy"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                          />
-                        </div>
-
-                        {/* 제목 (Title) & 날짜 (Date) */}
-                        <div className="p-4 sm:p-6 flex-1 flex flex-col justify-between space-y-4">
-                          <div className="space-y-1.5 sm:space-y-2">
-                            <h3 className="text-xl sm:text-2xl font-syne font-bold tracking-[-0.02em] leading-snug text-white group-hover:text-white/90 break-keep">
-                              {prod.name}
-                            </h3>
-                            {previewSubtitle && (
-                              <time className="block text-xs font-mono tracking-[0.16em] uppercase text-white/55 tabular-nums">
-                                {previewSubtitle}
-                              </time>
-                            )}
-                          </div>
-
-                          <div className="pt-3 sm:pt-4 border-t border-white/10 flex items-center justify-between font-mono text-xs tracking-[0.18em] uppercase text-white/70 group-hover:text-white">
-                            <span>READ POST</span>
-                            <ArrowRight
-                              size={15}
-                              className="group-hover:translate-x-1 transition-transform"
+                        <a
+                          href={prodHref}
+                          onClick={(e) => handleSpaLinkClick(e, prodHref)}
+                          className="flex flex-col flex-1 focus:outline-none"
+                        >
+                          {/* 대표사진 (Cover Photo on Top) */}
+                          <div className="relative w-full aspect-[4/3] bg-zinc-900 overflow-hidden border-b border-white/20">
+                            <img
+                              src={resolveAssetUrl(prod.image)}
+                              alt={prod.name}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
                             />
                           </div>
-                        </div>
+
+                          {/* 제목 (Title) & 날짜 (Date) */}
+                          <div className="p-4 sm:p-6 flex-1 flex flex-col justify-between space-y-4">
+                            <div className="space-y-1.5 sm:space-y-2">
+                              <h3 className="text-xl sm:text-2xl font-syne font-bold tracking-[-0.02em] leading-snug text-white group-hover:text-white/90 break-keep">
+                                {prod.name}
+                              </h3>
+                              {previewSubtitle && (
+                                <time className="block text-xs font-mono tracking-[0.16em] uppercase text-white/55 tabular-nums">
+                                  {previewSubtitle}
+                                </time>
+                              )}
+                            </div>
+
+                            <div className="pt-3 sm:pt-4 border-t border-white/10 flex items-center justify-between font-mono text-xs tracking-[0.18em] uppercase text-white/70 group-hover:text-white">
+                              <span>READ POST</span>
+                              <ArrowRight
+                                size={15}
+                                className="group-hover:translate-x-1 transition-transform"
+                              />
+                            </div>
+                          </div>
+                        </a>
                       </article>
                     );
                   })}
@@ -1190,13 +1347,18 @@ export default function App() {
                 >
                   {activeJoinSessions.map((session, idx) => {
                     const isSelected = session.id === currentJoinSession.id;
+                    const sessionHref = buildAppPath('join', {
+                      locale,
+                      slug: session.id,
+                      baseUrl: APP_BASE_URL,
+                    });
                     return (
-                      <button
+                      <a
                         key={session.id}
                         role="tab"
                         aria-selected={isSelected}
-                        type="button"
-                        onClick={() => navigateToHash(`#/join/${encodeURIComponent(session.id)}`)}
+                        href={sessionHref}
+                        onClick={(e) => handleSpaLinkClick(e, sessionHref)}
                         className={`text-left border p-3.5 sm:p-4 transition-all flex flex-col justify-between gap-1.5 sm:min-w-[240px] sm:flex-1 ${
                           isSelected
                             ? 'bg-white text-black border-white'
@@ -1228,7 +1390,7 @@ export default function App() {
                         >
                           {session.title}
                         </div>
-                      </button>
+                      </a>
                     );
                   })}
                 </div>
@@ -1296,12 +1458,13 @@ export default function App() {
                   >
                     SUBMIT ANOTHER APPLICATION
                   </button>
-                  <button
-                    onClick={() => navigateToHash('#/activities')}
-                    className="bg-white text-black px-6 py-3 font-mono text-xs font-bold tracking-[0.2em] uppercase hover:bg-white/90 transition-colors"
+                  <a
+                    href={activitiesHref}
+                    onClick={(e) => handleSpaLinkClick(e, activitiesHref)}
+                    className="bg-white text-black px-6 py-3 font-mono text-xs font-bold tracking-[0.2em] uppercase hover:bg-white/90 transition-colors inline-flex items-center justify-center"
                   >
                     CHECK ACTIVITIES
-                  </button>
+                  </a>
                 </div>
               </div>
             ) : (
