@@ -5,6 +5,7 @@ import { AboutPageData, ActivityItem, ProductItem, JoinNoticeItem, NagaAppData, 
 import { buildFallbackBlocks } from './dataTemplate';
 import { AdminLoginModal } from './components/AdminLoginModal';
 import { AdminConsoleModal, AdminTab, SaveDataResult } from './components/AdminConsoleModal';
+import { BlogPostBlocks } from './components/BlogPostBlocks';
 import {
   resolveAssetUrl,
   resolveApiUrl,
@@ -14,7 +15,7 @@ import {
 } from './githubDirect';
 
 // View type definition for SPA View Swap
-type ViewMode = 'home' | 'about' | 'activities' | 'recovery' | 'join';
+type ViewMode = 'home' | 'about' | 'activities' | 'log' | 'join';
 
 interface ParsedHashRoute {
   view: ViewMode;
@@ -49,8 +50,8 @@ function parseHashRoute(rawHash: string): ParsedHashRoute {
   if (section === 'activities') {
     return { view: 'activities', activityId: itemId, productId: null, joinSessionId: null };
   }
-  if (section === 'recovery') {
-    return { view: 'recovery', activityId: null, productId: itemId, joinSessionId: null };
+  if (section === 'log' || section === 'recovery') {
+    return { view: 'log', activityId: null, productId: itemId, joinSessionId: null };
   }
   if (section === 'join') {
     return { view: 'join', activityId: null, productId: null, joinSessionId: itemId };
@@ -92,64 +93,6 @@ function SubViewFooter({ isAdminLoggedIn, onAdminClick }: SubViewFooterProps) {
   );
 }
 
-interface BlogPostBlocksProps {
-  blocks: RecoveryContentBlock[];
-  titlePrefix: string;
-}
-
-function BlogPostBlocks({ blocks, titlePrefix }: BlogPostBlocksProps) {
-  return (
-    <div className="space-y-6 sm:space-y-8">
-      {blocks.map((block, idx) => {
-        if (block.type === 'heading') {
-          if (!block.content?.trim()) return null;
-          return (
-            <h2
-              key={block.id || idx}
-              className="text-xl sm:text-2xl font-syne font-bold tracking-[-0.015em] text-white pt-3 sm:pt-5 first:pt-0 leading-snug break-keep"
-            >
-              {block.content}
-            </h2>
-          );
-        }
-
-        if (block.type === 'image') {
-          if (!block.content) return null;
-          return (
-            <figure key={block.id || idx} className="space-y-2">
-              <div className="w-full border border-white/20 bg-zinc-900 overflow-hidden">
-                <img
-                  src={resolveAssetUrl(block.content)}
-                  alt={block.caption || `${titlePrefix} 본문 사진 ${idx + 1}`}
-                  className="w-full h-auto object-contain"
-                  loading="lazy"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                />
-              </div>
-              {block.caption?.trim() && (
-                <figcaption className="text-xs font-mono text-white/55 tracking-wider text-center pt-0.5 break-keep">
-                  {block.caption}
-                </figcaption>
-              )}
-            </figure>
-          );
-        }
-
-        if (!block.content?.trim()) return null;
-
-        return (
-          <div
-            key={block.id || idx}
-            className="text-sm sm:text-base font-sans text-white/90 leading-relaxed sm:leading-loose whitespace-pre-line break-keep"
-          >
-            {block.content}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
 
 export default function App() {
   const [initialRoute] = useState<ParsedHashRoute>(() =>
@@ -332,12 +275,14 @@ export default function App() {
   const [isAdminConsoleOpen, setIsAdminConsoleOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab | null>(null);
   const [adminInitialEditActivityId, setAdminInitialEditActivityId] = useState<string | null>(null);
+  const [adminInitialEditProductId, setAdminInitialEditProductId] = useState<string | null>(null);
 
   const handleCloseAdminLogin = useCallback(() => setIsAdminLoginOpen(false), []);
   const handleCloseAdminConsole = useCallback(() => {
     setIsAdminConsoleOpen(false);
     setAdminInitialTab(null);
     setAdminInitialEditActivityId(null);
+    setAdminInitialEditProductId(null);
   }, []);
   const handleAdminLoginSuccess = useCallback((token: string) => {
     setAdminToken(token);
@@ -351,6 +296,7 @@ export default function App() {
     setIsAdminConsoleOpen(false);
     setAdminInitialTab(null);
     setAdminInitialEditActivityId(null);
+    setAdminInitialEditProductId(null);
   }, []);
 
   const handleSaveAppData = async (updatedData: NagaAppData): Promise<SaveDataResult> => {
@@ -631,15 +577,15 @@ export default function App() {
             </button>
 
             <button
-              id="nav-recovery-btn"
-              onClick={() => navigateToHash('#/recovery')}
+              id="nav-log-btn"
+              onClick={() => navigateToHash('#/log')}
               className={`px-2 sm:px-3.5 py-1.5 sm:py-2 uppercase transition-all border border-transparent min-h-[38px] sm:min-h-[42px] flex items-center justify-center whitespace-nowrap shrink-0 ${
-                currentView === 'recovery'
+                currentView === 'log'
                   ? 'bg-white text-black font-semibold border-white'
                   : 'text-white/80 hover:text-white hover:border-white/30'
               }`}
             >
-              RECOVERY
+              LOG
             </button>
 
             <button
@@ -1050,13 +996,13 @@ export default function App() {
         )}
 
         {/* ==================================================================== */}
-        {/* VIEW 2: 2. RECOVERY (블로그형 미리보기 목록 & 스크롤형 본문 포스트 뷰) */}
+        {/* VIEW: LOG (블로그형 미리보기 목록 & 스크롤형 본문 포스트 뷰)            */}
         {/* ==================================================================== */}
-        {currentView === 'recovery' && (
-          <div id="recovery-view" className="flex-1 flex flex-col max-w-7xl w-full mx-auto px-3.5 sm:px-8 py-6 sm:py-12">
+        {currentView === 'log' && (
+          <div id="log-view" className="flex-1 flex flex-col max-w-7xl w-full mx-auto px-3.5 sm:px-8 py-6 sm:py-12">
             {selectedProduct ? (
               /* ============================================================== */
-              /* RECOVERY BLOG POST VIEW (스크롤하며 배치한 사진과 글을 읽는 블로그 본문) */
+              /* LOG BLOG POST VIEW (스크롤하며 배치한 사진과 글을 읽는 블로그 본문) */
               /* ============================================================== */
               (() => {
                 const postSubtitle =
@@ -1077,18 +1023,18 @@ export default function App() {
 
                 return (
                   <article
-                    id="recovery-blog-post"
+                    id="log-blog-post"
                     className="flex-1 flex flex-col max-w-3xl w-full mx-auto"
                   >
                     {/* Top Back & Admin Edit Navigation */}
                     <div className="mb-6 sm:mb-8 flex items-center justify-between gap-3">
                       <button
                         type="button"
-                        onClick={() => navigateToHash('#/recovery')}
+                        onClick={() => navigateToHash('#/log')}
                         className="text-xs font-mono tracking-[0.18em] uppercase text-white/70 hover:text-black hover:bg-white border border-white/30 px-4 py-2 hover:border-white transition-colors min-h-[44px] flex items-center gap-2 whitespace-nowrap shrink-0"
                       >
                         <ArrowLeft size={13} />
-                        <span>BACK TO RECOVERY</span>
+                        <span>BACK TO LOG</span>
                       </button>
 
                       {isAdminLoggedIn && (
@@ -1097,6 +1043,7 @@ export default function App() {
                           onClick={() => {
                             setAdminInitialTab('products');
                             setAdminInitialEditActivityId(null);
+                            setAdminInitialEditProductId(selectedProduct.id);
                             setIsAdminConsoleOpen(true);
                           }}
                           className="text-xs font-mono tracking-[0.16em] uppercase text-white/75 hover:text-black hover:bg-white border border-white/30 px-3.5 py-2 hover:border-white transition-colors min-h-[44px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
@@ -1119,18 +1066,18 @@ export default function App() {
                       )}
                     </header>
 
-                    {/* Blog Post Body: 사용자가 배치한 순서대로 사진과 글이 스크롤되며 노출 (원본 비율 유지) */}
+                    {/* Blog Post Body */}
                     <BlogPostBlocks blocks={postBlocks} titlePrefix={selectedProduct.name} />
 
                     {/* Bottom Back Button */}
                     <div className="mt-12 sm:mt-16 pt-8 border-t border-white/20">
                       <button
                         type="button"
-                        onClick={() => navigateToHash('#/recovery')}
+                        onClick={() => navigateToHash('#/log')}
                         className="w-full sm:w-auto px-6 py-3.5 border border-white/40 hover:border-white hover:bg-white hover:text-black text-white font-mono text-xs font-bold tracking-[0.18em] uppercase transition-colors flex items-center justify-center gap-2 min-h-[44px]"
                       >
                         <ArrowLeft size={13} />
-                        <span>BACK TO RECOVERY</span>
+                        <span>BACK TO LOG</span>
                       </button>
                     </div>
                   </article>
@@ -1138,13 +1085,13 @@ export default function App() {
               })()
             ) : (
               /* ============================================================== */
-              /* RECOVERY BLOG PREVIEW LIST (대표사진 + 제목 + 날짜 미리보기 카드) */
+              /* LOG BLOG PREVIEW LIST (대표사진 + 제목 + 날짜 미리보기 카드)       */
               /* ============================================================== */
               <>
                 {/* View Header */}
                 <div className="border-b border-white/20 pb-4 mb-6 sm:mb-8 flex items-end justify-between gap-4">
                   <h2 className="text-2xl sm:text-4xl font-syne font-bold uppercase tracking-tight text-white">
-                    RECOVERY
+                    LOG
                   </h2>
                 </div>
 
@@ -1159,7 +1106,7 @@ export default function App() {
                       <article
                         key={prod.id}
                         id={`product-card-${prod.id}`}
-                        onClick={() => navigateToHash(`#/recovery/${encodeURIComponent(prod.id)}`)}
+                        onClick={() => navigateToHash(`#/log/${encodeURIComponent(prod.id)}`)}
                         className="cursor-pointer border border-white/20 hover:border-white bg-black flex flex-col transition-all duration-300 group"
                       >
                         {/* 대표사진 (Cover Photo on Top) */}
@@ -1542,6 +1489,7 @@ export default function App() {
         adminToken={adminToken}
         initialTab={adminInitialTab}
         initialEditActivityId={adminInitialEditActivityId}
+        initialEditProductId={adminInitialEditProductId}
         onSaveData={handleSaveAppData}
       />
     </div>

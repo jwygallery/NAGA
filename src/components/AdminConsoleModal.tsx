@@ -62,6 +62,7 @@ interface AdminConsoleModalProps {
   adminToken?: string | null;
   initialTab?: AdminTab | null;
   initialEditActivityId?: string | null;
+  initialEditProductId?: string | null;
   onSaveData: (updatedData: NagaAppData) => Promise<SaveDataResult | boolean>;
 }
 
@@ -75,6 +76,7 @@ export function AdminConsoleModal({
   adminToken,
   initialTab,
   initialEditActivityId,
+  initialEditProductId,
   onSaveData,
 }: AdminConsoleModalProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('activities');
@@ -84,12 +86,15 @@ export function AdminConsoleModal({
   const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
   const [activityForm, setActivityForm] = useState<Partial<ActivityItem>>({});
   const [isCreatingNewActivity, setIsCreatingNewActivity] = useState(false);
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [uploadingField, setUploadingField] = useState<string | null>(null);
 
   const onCloseRef = React.useRef(onClose);
   onCloseRef.current = onClose;
   const initialActivitiesRef = React.useRef(initialData.activities);
   initialActivitiesRef.current = initialData.activities;
+  const initialProductsRef = React.useRef(initialData.products);
+  initialProductsRef.current = initialData.products;
 
   const getActivityBlocks = (act: Partial<ActivityItem>): RecoveryContentBlock[] =>
     buildFallbackBlocks(
@@ -117,7 +122,14 @@ export function AdminConsoleModal({
         setIsCreatingNewActivity(false);
       }
     }
-  }, [isOpen, initialTab, initialEditActivityId]);
+    if (initialEditProductId) {
+      const targetProd = initialProductsRef.current.find((p) => p.id === initialEditProductId);
+      if (targetProd) {
+        setActiveTab('products');
+        setEditingProductId(targetProd.id);
+      }
+    }
+  }, [isOpen, initialTab, initialEditActivityId, initialEditProductId]);
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -176,14 +188,7 @@ export function AdminConsoleModal({
   // --------------------------------------------------------------------------
   // Image Upload Helper (Canvas Compress <=1600px JPEG 0.82 -> Direct GitHub or /api/upload)
   // --------------------------------------------------------------------------
-  const handleFileUpload = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-    onUploaded: (url: string, filename?: string) => void,
-    fieldKey: string
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const uploadImageFile = async (file: File, fieldKey: string): Promise<string | null> => {
     setUploadingField(fieldKey);
     setSaveStatus('사진을 최적화하여 업로드하는 중...');
 
@@ -196,12 +201,11 @@ export function AdminConsoleModal({
       if (hasGitHubDirectConfig() && !isServerSession) {
         const ghRes = await uploadImageViaGitHubDirect(base64, file.name);
         if (ghRes.ok && ghRes.url) {
-          onUploaded(ghRes.url, file.name);
           setSaveStatus(`${ghRes.message} 상단의 [SAVE ALL]을 눌러 반영하세요.`);
-        } else {
-          setSaveStatus(ghRes.message);
+          return ghRes.url;
         }
-        return;
+        setSaveStatus(ghRes.message);
+        return null;
       }
 
       // 2. Otherwise use Cloud Run / Express backend `/api/upload`
@@ -222,33 +226,47 @@ export function AdminConsoleModal({
         const resData = contentType.includes('application/json') ? await res.json() : null;
         if (res.status === 401) {
           setSaveStatus(resData?.message || '관리자 세션이 만료되었습니다. 로그아웃 후 다시 로그인해 주세요.');
-          return;
+          return null;
         }
         if (res.ok && resData?.url) {
           cacheUploadPreview(resData.url, base64);
-          onUploaded(resData.url, file.name);
           setSaveStatus('사진이 업로드되었습니다. 상단의 [SAVE ALL]을 눌러 반영하세요.');
-          return;
+          return resData.url as string;
         }
         if (isServerSession) {
           setSaveStatus(resData?.message || '사진 업로드 중 서버 오류가 발생했습니다.');
-          return;
+          return null;
         }
       } catch {
         if (isServerSession) {
           setSaveStatus('백엔드 서버에 연결할 수 없어 사진을 업로드하지 못했습니다.');
-          return;
+          return null;
         }
       }
 
       // 3. Fallback when backend server is unreachable
       setSaveStatus('백엔드 서버에 연결할 수 없어 사진을 업로드하지 못했습니다.');
+      return null;
     } catch {
       setSaveStatus('사진 처리 중 오류가 발생했습니다.');
+      return null;
     } finally {
       setUploadingField(null);
-      e.target.value = '';
     }
+  };
+
+  const handleFileUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    onUploaded: (url: string, filename?: string) => void,
+    fieldKey: string
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const url = await uploadImageFile(file, fieldKey);
+    if (url) {
+      onUploaded(url, file.name);
+    }
+    e.target.value = '';
   };
 
   // --------------------------------------------------------------------------
@@ -401,7 +419,7 @@ export function AdminConsoleModal({
   };
 
   // --------------------------------------------------------------------------
-  // About Page Document Handlers (Title + Sequential Subheading/Text/Image Blocks)
+  // About Page Document Handlers (Title + Rich Editorial Blocks)
   // --------------------------------------------------------------------------
   const handleUpdateAboutTitle = (title: string) => {
     setData((prev) => ({
@@ -413,58 +431,7 @@ export function AdminConsoleModal({
     }));
   };
 
-  const handleAddAboutBlock = (type: 'heading' | 'text' | 'image', initialContent?: string) => {
-    const newBlock: RecoveryContentBlock = {
-      id: `about-block-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      type,
-      content:
-        initialContent !== undefined
-          ? initialContent
-          : type === 'image'
-          ? '/images/hero_slide_01.jpg'
-          : '',
-      caption: '',
-    };
-    setData((prev) => ({
-      ...prev,
-      about: {
-        ...aboutData,
-        blocks: [...aboutData.blocks, newBlock],
-      },
-    }));
-  };
-
-  const handleUpdateAboutBlock = (blockIdx: number, updates: Partial<RecoveryContentBlock>) => {
-    const nextBlocks = [...aboutData.blocks];
-    if (!nextBlocks[blockIdx]) return;
-    nextBlocks[blockIdx] = { ...nextBlocks[blockIdx], ...updates };
-    setData((prev) => ({
-      ...prev,
-      about: {
-        ...aboutData,
-        blocks: nextBlocks,
-      },
-    }));
-  };
-
-  const handleMoveAboutBlock = (blockIdx: number, direction: 'up' | 'down') => {
-    const nextBlocks = moveArrayItem(aboutData.blocks, blockIdx, direction);
-    if (!nextBlocks) return;
-    setData((prev) => ({
-      ...prev,
-      about: {
-        ...aboutData,
-        blocks: nextBlocks,
-      },
-    }));
-  };
-
-  const handleDeleteAboutBlock = (blockIdx: number) => {
-    if (aboutData.blocks.length <= 1) {
-      setSaveStatus('본문에는 최소 1개 이상의 블록이 있어야 합니다.');
-      return;
-    }
-    const nextBlocks = aboutData.blocks.filter((_, idx) => idx !== blockIdx);
+  const handleChangeAboutBlocks = (nextBlocks: RecoveryContentBlock[]) => {
     setData((prev) => ({
       ...prev,
       about: {
@@ -539,45 +506,7 @@ export function AdminConsoleModal({
     });
   };
 
-  const handleAddActivityBlock = (type: 'heading' | 'text' | 'image', initialContent?: string) => {
-    const currentBlocks = [...getActivityBlocks(activityForm)];
-    const actId = activityForm.id || 'act';
-    const newBlock: RecoveryContentBlock = {
-      id: `${actId}-block-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      type,
-      content:
-        initialContent !== undefined
-          ? initialContent
-          : type === 'image'
-          ? '/images/activity_02_slide_1.jpg'
-          : '',
-      caption: '',
-    };
-    updateActivityForm({ blocks: [...currentBlocks, newBlock] });
-  };
-
-  const handleUpdateActivityBlock = (
-    blockIdx: number,
-    updates: Partial<RecoveryContentBlock>
-  ) => {
-    const nextBlocks = [...getActivityBlocks(activityForm)];
-    if (!nextBlocks[blockIdx]) return;
-    nextBlocks[blockIdx] = { ...nextBlocks[blockIdx], ...updates };
-    updateActivityForm({ blocks: nextBlocks });
-  };
-
-  const handleMoveActivityBlock = (blockIdx: number, direction: 'up' | 'down') => {
-    const nextBlocks = moveArrayItem(getActivityBlocks(activityForm), blockIdx, direction);
-    if (nextBlocks) updateActivityForm({ blocks: nextBlocks });
-  };
-
-  const handleDeleteActivityBlock = (blockIdx: number) => {
-    const currentBlocks = getActivityBlocks(activityForm);
-    if (currentBlocks.length <= 1) {
-      setSaveStatus('본문에는 최소 1개 이상의 블록(사진 또는 글)이 있어야 합니다.');
-      return;
-    }
-    const nextBlocks = currentBlocks.filter((_, idx) => idx !== blockIdx);
+  const handleChangeActivityBlocks = (nextBlocks: RecoveryContentBlock[]) => {
     updateActivityForm({ blocks: nextBlocks });
   };
 
@@ -667,7 +596,7 @@ export function AdminConsoleModal({
   };
 
   // --------------------------------------------------------------------------
-  // Recovery Blog Post Handlers (Cover Photo + Title + Subtitle + Body Blocks)
+  // LOG Blog Post Handlers (Cover Photo + Title + Date + Rich Editorial Blocks)
   // --------------------------------------------------------------------------
   const getProductBlocks = (prod: ProductItem): RecoveryContentBlock[] =>
     buildFallbackBlocks(
@@ -686,7 +615,7 @@ export function AdminConsoleModal({
     nextBlocks: RecoveryContentBlock[]
   ): ProductItem => {
     const textBlocks = nextBlocks
-      .filter((b) => b.type === 'text' && b.content.trim())
+      .filter((b) => b.type !== 'image' && b.type !== 'divider' && b.content.trim())
       .map((b) => b.content);
     const imageBlocks = nextBlocks
       .filter((b) => b.type === 'image' && b.content.trim())
@@ -712,7 +641,7 @@ export function AdminConsoleModal({
     const todayStr = `${new Date().getFullYear()}.${String(new Date().getMonth() + 1).padStart(2, '0')}.${String(new Date().getDate()).padStart(2, '0')}`;
     const newProd: ProductItem = {
       id: prodId,
-      name: '새 리커버리 블로그 포스트 제목',
+      name: '새 LOG 포스트 제목',
       subtitle: todayStr,
       category: todayStr,
       image: defaultImg,
@@ -722,14 +651,16 @@ export function AdminConsoleModal({
       blocks: [
         {
           id: `${prodId}-block-1`,
-          type: 'image',
-          content: defaultImg,
+          type: 'heading',
+          headingLevel: 2,
+          content: '',
           caption: '',
         },
         {
           id: `${prodId}-block-2`,
           type: 'text',
-          content: '여기에 첫 번째 본문 문단을 작성하세요. 아래 버튼으로 사진과 글을 원하는 순서대로 자유롭게 추가하고 배치할 수 있습니다.',
+          content: '',
+          caption: '',
         },
       ],
     };
@@ -737,7 +668,8 @@ export function AdminConsoleModal({
       ...prev,
       products: [newProd, ...prev.products],
     }));
-    setSaveStatus('새 리커버리 블로그 글이 추가되었습니다. 작성 후 상단의 [전체 저장]을 눌러주세요.');
+    setEditingProductId(prodId);
+    setSaveStatus('새 LOG 글이 추가되었습니다. 작성 후 상단의 [SAVE ALL]을 눌러주세요.');
   };
 
   const handleMoveProduct = (index: number, direction: 'up' | 'down') => {
@@ -749,93 +681,20 @@ export function AdminConsoleModal({
 
   const handleDeleteProduct = (id: string) => {
     if (data.products.length <= 1) {
-      setSaveStatus('리커버리 글은 최소 1개 이상 유지되어야 합니다.');
+      setSaveStatus('LOG 글은 최소 1개 이상 유지되어야 합니다.');
       return;
     }
-    if (!window.confirm('이 리커버리 블로그 글을 삭제하시겠습니까?')) return;
+    if (!window.confirm('이 LOG 글을 삭제하시겠습니까?')) return;
     setData((prev) => ({
       ...prev,
       products: prev.products.filter((p) => p.id !== id),
     }));
-  };
-
-  const handleAddProductBlock = (
-    prodId: string,
-    type: 'heading' | 'text' | 'image',
-    initialContent?: string,
-    insertAfterIndex?: number
-  ) => {
-    setData((prev) => ({
-      ...prev,
-      products: prev.products.map((p) => {
-        if (p.id !== prodId) return p;
-        const currentBlocks = [...getProductBlocks(p)];
-        const newBlock: RecoveryContentBlock = {
-          id: `${prodId}-block-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          type,
-          content:
-            initialContent !== undefined
-              ? initialContent
-              : type === 'image'
-              ? '/images/product_02_alpine_shake.jpg'
-              : '',
-          caption: '',
-        };
-        if (
-          insertAfterIndex !== undefined &&
-          insertAfterIndex >= 0 &&
-          insertAfterIndex < currentBlocks.length
-        ) {
-          currentBlocks.splice(insertAfterIndex + 1, 0, newBlock);
-        } else {
-          currentBlocks.push(newBlock);
-        }
-        return syncProductFromBlocks(p, currentBlocks);
-      }),
-    }));
-  };
-
-  const handleUpdateProductBlock = (
-    prodId: string,
-    blockIdx: number,
-    updates: Partial<RecoveryContentBlock>
-  ) => {
-    setData((prev) => ({
-      ...prev,
-      products: prev.products.map((p) => {
-        if (p.id !== prodId) return p;
-        const nextBlocks = [...getProductBlocks(p)];
-        if (!nextBlocks[blockIdx]) return p;
-        nextBlocks[blockIdx] = { ...nextBlocks[blockIdx], ...updates };
-        return syncProductFromBlocks(p, nextBlocks);
-      }),
-    }));
-  };
-
-  const handleMoveProductBlock = (
-    prodId: string,
-    blockIdx: number,
-    direction: 'up' | 'down'
-  ) => {
-    setData((prev) => ({
-      ...prev,
-      products: prev.products.map((p) => {
-        if (p.id !== prodId) return p;
-        const nextBlocks = moveArrayItem(getProductBlocks(p), blockIdx, direction);
-        return nextBlocks ? syncProductFromBlocks(p, nextBlocks) : p;
-      }),
-    }));
-  };
-
-  const handleDeleteProductBlock = (prodId: string, blockIdx: number) => {
-    const targetProd = data.products.find((p) => p.id === prodId);
-    if (!targetProd) return;
-    const currentBlocks = getProductBlocks(targetProd);
-    if (currentBlocks.length <= 1) {
-      setSaveStatus('본문에는 최소 1개 이상의 블록(사진 또는 글)이 있어야 합니다.');
-      return;
+    if (editingProductId === id) {
+      setEditingProductId(null);
     }
-    const nextBlocks = currentBlocks.filter((_, idx) => idx !== blockIdx);
+  };
+
+  const handleChangeProductBlocks = (prodId: string, nextBlocks: RecoveryContentBlock[]) => {
     setData((prev) => ({
       ...prev,
       products: prev.products.map((p) =>
@@ -1047,14 +906,16 @@ export function AdminConsoleModal({
           HERO SLIDES ({data.heroSlides.length})
         </button>
         <button
-          onClick={() => setActiveTab('products')}
+          onClick={() => {
+            setActiveTab('products');
+          }}
           className={`px-3.5 py-2 border transition-all whitespace-nowrap shrink-0 ${
             activeTab === 'products'
               ? 'bg-white text-black font-bold border-white'
               : 'border-transparent text-white/70 hover:text-white hover:border-white/30'
           }`}
         >
-          RECOVERY ({data.products.length})
+          LOG ({data.products.length})
         </button>
         <button
           onClick={() => setActiveTab('notice')}
@@ -1082,7 +943,7 @@ export function AdminConsoleModal({
                 ABOUT DOCUMENT EDITOR
               </h3>
               <p className="text-xs font-mono text-white/50 tracking-wider mt-1">
-                ABOUT 페이지에 노출되는 제목과 본문(소제목 · 글 · 사진 자유 배치)을 액티비티·리커버리와 동일한 편집기로 관리합니다.
+                ABOUT 페이지에 노출되는 제목과 본문을 액티비티·LOG와 동일한 문서 편집기로 자유롭게 작성합니다.
               </p>
             </div>
 
@@ -1103,28 +964,11 @@ export function AdminConsoleModal({
               <BlogBlockListEditor
                 idPrefix="about"
                 blocks={aboutData.blocks}
-                description="ABOUT 페이지에서 위에서 아래로 스크롤되는 순서 그대로 소제목, 글, 사진 블록을 배치하세요."
+                description="블록 사이 [+ 여기에 추가] 버튼과 상단 서식 툴바로 소제목·본문·사진·인용구·목록·구분선을 자유롭게 구성하세요."
                 captionPlaceholder="예: NAGA 서울 트레일 아카이브"
                 uploadingField={uploadingField}
-                onAddHeadingBlock={() => handleAddAboutBlock('heading')}
-                onAddTextBlock={() => handleAddAboutBlock('text')}
-                onUploadImageBlock={(e, fieldKey) =>
-                  handleFileUpload(
-                    e,
-                    (newUrl) => handleAddAboutBlock('image', newUrl),
-                    fieldKey
-                  )
-                }
-                onReplaceBlockImage={(e, blockIdx, fieldKey) =>
-                  handleFileUpload(
-                    e,
-                    (newUrl) => handleUpdateAboutBlock(blockIdx, { content: newUrl }),
-                    fieldKey
-                  )
-                }
-                onUpdateBlock={handleUpdateAboutBlock}
-                onMoveBlock={handleMoveAboutBlock}
-                onDeleteBlock={handleDeleteAboutBlock}
+                onChangeBlocks={handleChangeAboutBlocks}
+                onUploadImageFile={uploadImageFile}
               />
             </div>
           </div>
@@ -1264,32 +1108,15 @@ export function AdminConsoleModal({
                     </div>
                   </div>
 
-                  {/* SECTION 2: BLOG BODY BLOCKS (본문 — 소제목 · 글 · 사진 자유 배치) */}
+                  {/* SECTION 2: BLOG BODY BLOCKS (네이버 스마트에디터 스타일 본문 편집기) */}
                   <BlogBlockListEditor
-                    idPrefix="act"
+                    idPrefix={`act-${activityForm.id || 'new'}`}
                     blocks={activityBlocks}
-                    description="위에서 아래로 스크롤되는 순서 그대로 소제목, 글, 사진 블록을 배치하세요."
+                    description="블록 사이 [+ 여기에 추가] 버튼과 상단 서식 툴바로 소제목·본문·사진·인용구·목록·구분선을 자유롭게 구성하세요."
                     captionPlaceholder="예: 백운대 정상 능선 구간"
                     uploadingField={uploadingField}
-                    onAddHeadingBlock={() => handleAddActivityBlock('heading')}
-                    onAddTextBlock={() => handleAddActivityBlock('text')}
-                    onUploadImageBlock={(e, fieldKey) =>
-                      handleFileUpload(
-                        e,
-                        (newUrl) => handleAddActivityBlock('image', newUrl),
-                        fieldKey
-                      )
-                    }
-                    onReplaceBlockImage={(e, blockIdx, fieldKey) =>
-                      handleFileUpload(
-                        e,
-                        (newUrl) => handleUpdateActivityBlock(blockIdx, { content: newUrl }),
-                        fieldKey
-                      )
-                    }
-                    onUpdateBlock={handleUpdateActivityBlock}
-                    onMoveBlock={handleMoveActivityBlock}
-                    onDeleteBlock={handleDeleteActivityBlock}
+                    onChangeBlocks={handleChangeActivityBlocks}
+                    onUploadImageFile={uploadImageFile}
                   />
 
                   <div className="flex items-center gap-3 pt-3 border-t border-white/20">
@@ -1520,109 +1347,82 @@ export function AdminConsoleModal({
         )}
 
         {/* ================================================================== */}
-        {/* TAB 3: RECOVERY BLOG POST EDITOR (대표사진 · 제목 · 날짜 입력 · 본문 블록 배치) */}
+        {/* TAB 3: LOG BLOG POST EDITOR (목록 + 집중형 문서 편집기)              */}
         {/* ================================================================== */}
-        {activeTab === 'products' && (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/20 pb-4">
-              <div>
-                <h3 className="text-xl sm:text-2xl font-syne font-bold uppercase tracking-tight text-white">
-                  RECOVERY BLOG EDITOR
-                </h3>
-                <p className="text-xs font-mono text-white/50 tracking-wider mt-1">
-                  리커버리 페이지 미리보기용 [대표사진 · 제목 · 작성 날짜]와 클릭 시 스크롤하며 읽는 [본문(사진+글 자유 배치)]을 블로그 형식으로 관리합니다.
-                </p>
-              </div>
-              <button
-                onClick={handleAddProduct}
-                className="px-4 py-2.5 bg-white text-black font-mono text-xs font-bold tracking-[0.2em] uppercase hover:bg-white/90 transition-all flex items-center gap-2 border border-white whitespace-nowrap shrink-0"
-              >
-                <Plus size={15} />
-                <span>+ 새 블로그 글 작성</span>
-              </button>
-            </div>
+        {activeTab === 'products' && (() => {
+          const editingProd = editingProductId
+            ? data.products.find((p) => p.id === editingProductId) || null
+            : null;
 
-            <div className="space-y-10">
-              {data.products.map((prod, prodIdx) => {
-                const blocks = getProductBlocks(prod);
+          return (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/20 pb-4">
+                <div>
+                  <h3 className="text-xl sm:text-2xl font-syne font-bold uppercase tracking-tight text-white">
+                    LOG BLOG EDITOR
+                  </h3>
+                  <p className="text-xs font-mono text-white/50 tracking-wider mt-1">
+                    LOG 페이지의 카드 [대표사진 · 제목 · 날짜]와 본문 문서를 스마트 에디터로 자유롭게 관리합니다.
+                  </p>
+                </div>
+                {!editingProd && (
+                  <button
+                    onClick={handleAddProduct}
+                    className="px-4 py-2.5 bg-white text-black font-mono text-xs font-bold tracking-[0.2em] uppercase hover:bg-white/90 transition-all flex items-center gap-2 border border-white whitespace-nowrap shrink-0 self-start sm:self-auto"
+                  >
+                    <Plus size={15} />
+                    <span>+ 새 LOG 글 작성</span>
+                  </button>
+                )}
+              </div>
+
+              {/* FOCUSED LOG POST EDITOR */}
+              {editingProd && (() => {
+                const blocks = getProductBlocks(editingProd);
                 const currentSubtitle =
-                  prod.subtitle !== undefined
-                    ? prod.subtitle
-                    : prod.usage || prod.category || '';
-                const coverUploadField = `prod-cover-${prod.id}`;
+                  editingProd.subtitle !== undefined
+                    ? editingProd.subtitle
+                    : editingProd.usage || editingProd.category || '';
+                const coverUploadField = `prod-cover-${editingProd.id}`;
 
                 return (
-                  <div
-                    key={prod.id}
-                    className="border border-white/30 bg-black p-4 sm:p-6 space-y-6"
-                  >
-                    {/* Post Card Header */}
-                    <div className="flex items-center justify-between border-b border-white/15 pb-3.5 gap-3 flex-wrap">
-                      <div className="flex items-center gap-2.5 flex-wrap">
-                        <span className="font-mono text-xs text-black bg-white px-2.5 py-0.5 font-bold tracking-[0.15em] uppercase">
-                          POST #{String(prodIdx + 1).padStart(2, '0')}
-                        </span>
-                        <span className="font-syne font-bold text-base sm:text-lg text-white">
-                          {prod.name || '제목 없음'}
-                        </span>
-                        <span className="text-[11px] font-mono text-white/45">
-                          (본문 블록 {blocks.length}개)
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 font-mono text-xs">
-                        <button
-                          type="button"
-                          onClick={() => handleMoveProduct(prodIdx, 'up')}
-                          disabled={prodIdx === 0}
-                          title="포스트 순서 위로 이동"
-                          className="p-1.5 border border-white/25 hover:border-white disabled:opacity-30 text-white transition-colors"
-                        >
-                          <ArrowUp size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleMoveProduct(prodIdx, 'down')}
-                          disabled={prodIdx === data.products.length - 1}
-                          title="포스트 순서 아래로 이동"
-                          className="p-1.5 border border-white/25 hover:border-white disabled:opacity-30 text-white transition-colors"
-                        >
-                          <ArrowDown size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteProduct(prod.id)}
-                          className="px-2.5 py-1.5 border border-red-500/40 text-red-400 hover:bg-red-950/60 transition-colors flex items-center gap-1.5"
-                          title="이 블로그 글 삭제"
-                        >
-                          <Trash2 size={13} />
-                          <span>포스트 삭제</span>
-                        </button>
-                      </div>
+                  <div className="border border-white/40 bg-black p-4 sm:p-6 space-y-6">
+                    <div className="flex items-center justify-between border-b border-white/20 pb-3.5 gap-3 flex-wrap">
+                      <span className="text-xs font-mono font-bold tracking-[0.2em] text-white uppercase flex items-center gap-2">
+                        <Edit2 size={14} />
+                        <span>LOG 글 편집 중</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEditingProductId(null)}
+                        className="px-3 py-1.5 border border-white/30 hover:border-white hover:bg-white hover:text-black text-white font-mono text-xs uppercase tracking-wider transition-colors"
+                      >
+                        목록으로 돌아가기
+                      </button>
                     </div>
 
                     {/* SECTION 1: PREVIEW & HEADER (대표사진 · 제목 · 날짜 입력) */}
                     <div className="border border-white/20 bg-white/[0.02] p-4 sm:p-5 space-y-4">
                       <div className="border-b border-white/15 pb-2">
                         <span className="font-mono text-xs font-bold tracking-[0.18em] text-white uppercase">
-                          1. 미리보기 및 헤더 설정 (대표사진 · 제목 · 날짜 입력)
+                          1. 카드 미리보기 및 헤더 설정 (대표사진 · 제목 · 날짜)
                         </span>
                         <p className="text-[11px] font-mono text-white/45 mt-0.5">
-                          리커버리 페이지 첫 화면 카드에 대표사진과 제목, 작성 날짜가 표시되며, 글 상단 헤더에도 제목과 작성 날짜가 노출됩니다.
+                          LOG 목록 카드와 포스트 상단 헤더에 표시되는 대표사진, 제목, 날짜입니다.
                         </p>
                       </div>
 
                       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 font-mono text-xs">
-                        {/* Left 4 Cols: Cover Photo (대표사진) */}
+                        {/* Left 4 Cols: Cover Photo */}
                         <div className="lg:col-span-4 space-y-2.5">
                           <label className="block text-white/70 font-bold uppercase tracking-wider">
                             대표 사진 (COVER PHOTO)
                           </label>
                           <div className="relative aspect-[4/3] bg-neutral-900 border border-white/25 overflow-hidden">
-                            {prod.image ? (
+                            {editingProd.image ? (
                               <img
-                                src={resolveAssetUrl(prod.image)}
-                                alt={`${prod.name} 대표 사진`}
+                                src={resolveAssetUrl(editingProd.image)}
+                                alt={`${editingProd.name} 대표 사진`}
                                 className="w-full h-full object-cover"
                               />
                             ) : (
@@ -1646,7 +1446,7 @@ export function AdminConsoleModal({
                                 handleFileUpload(
                                   e,
                                   (newUrl) =>
-                                    handleUpdateProduct(prod.id, { image: newUrl }),
+                                    handleUpdateProduct(editingProd.id, { image: newUrl }),
                                   coverUploadField
                                 )
                               }
@@ -1655,16 +1455,16 @@ export function AdminConsoleModal({
 
                           <input
                             type="text"
-                            value={prod.image || ''}
+                            value={editingProd.image || ''}
                             onChange={(e) =>
-                              handleUpdateProduct(prod.id, { image: e.target.value })
+                              handleUpdateProduct(editingProd.id, { image: e.target.value })
                             }
                             placeholder="/uploads/cover.jpg or URL"
                             className="w-full bg-black border border-white/20 p-1.5 text-[10px] text-white/70"
                           />
                         </div>
 
-                        {/* Right 8 Cols: Title (제목) & Date (날짜 입력) */}
+                        {/* Right 8 Cols: Title & Date */}
                         <div className="lg:col-span-8 space-y-4 flex flex-col justify-center">
                           <div>
                             <label className="block text-white font-bold mb-1.5">
@@ -1672,11 +1472,11 @@ export function AdminConsoleModal({
                             </label>
                             <input
                               type="text"
-                              value={prod.name}
+                              value={editingProd.name}
                               onChange={(e) =>
-                                handleUpdateProduct(prod.id, { name: e.target.value })
+                                handleUpdateProduct(editingProd.id, { name: e.target.value })
                               }
-                              placeholder="예: 더 단백 / CU 편의점 닭가슴살 5종 비교"
+                              placeholder="포스트 제목을 입력하세요"
                               className="w-full bg-black border border-white/35 focus:border-white p-3 text-white text-base font-syne font-bold"
                             />
                           </div>
@@ -1685,63 +1485,155 @@ export function AdminConsoleModal({
                             <label className="block text-white font-bold mb-1.5">
                               날짜 입력 (DATE)
                             </label>
-                            <textarea
-                              rows={2}
+                            <input
+                              type="text"
                               value={currentSubtitle}
                               onChange={(e) => {
                                 const val = e.target.value;
-                                handleUpdateProduct(prod.id, {
+                                handleUpdateProduct(editingProd.id, {
                                   subtitle: val,
                                   usage: val,
                                   category: val,
                                 });
                               }}
-                              placeholder="예: 2026.11.13"
-                              className="w-full bg-black border border-white/35 focus:border-white p-3 text-white text-xs sm:text-sm font-sans resize-none leading-relaxed"
+                              placeholder="예: 2026.12.28"
+                              className="w-full bg-black border border-white/35 focus:border-white p-3 text-white text-xs sm:text-sm font-mono"
                             />
                           </div>
                         </div>
                       </div>
                     </div>
 
-                    {/* SECTION 2: BLOG BODY BLOCKS (본문 — 소제목 · 글 · 사진 자유 배치) */}
+                    {/* SECTION 2: SMARTEDITOR BODY BLOCKS */}
                     <BlogBlockListEditor
-                      idPrefix={`prod-${prod.id}`}
+                      idPrefix={`prod-${editingProd.id}`}
                       blocks={blocks}
-                      description="블로그 글을 읽을 때 위에서 아래로 스크롤되는 순서 그대로 소제목, 글, 사진 블록을 배치하세요."
-                      captionPlaceholder="예: 성분표 비교 / 1팩당 단백질 20g 함유"
+                      description="블록 사이 [+ 여기에 추가] 버튼과 상단 서식 툴바로 소제목·본문·사진·인용구·목록·구분선을 자유롭게 구성하세요."
+                      captionPlaceholder="예: 현장 기록 / 장비 세팅 메모"
                       uploadingField={uploadingField}
-                      onAddHeadingBlock={() => handleAddProductBlock(prod.id, 'heading')}
-                      onAddTextBlock={() => handleAddProductBlock(prod.id, 'text')}
-                      onUploadImageBlock={(e, fieldKey) =>
-                        handleFileUpload(
-                          e,
-                          (newUrl) => handleAddProductBlock(prod.id, 'image', newUrl),
-                          fieldKey
-                        )
+                      onChangeBlocks={(nextBlocks) =>
+                        handleChangeProductBlocks(editingProd.id, nextBlocks)
                       }
-                      onReplaceBlockImage={(e, blockIdx, fieldKey) =>
-                        handleFileUpload(
-                          e,
-                          (newUrl) =>
-                            handleUpdateProductBlock(prod.id, blockIdx, { content: newUrl }),
-                          fieldKey
-                        )
-                      }
-                      onUpdateBlock={(blockIdx, updates) =>
-                        handleUpdateProductBlock(prod.id, blockIdx, updates)
-                      }
-                      onMoveBlock={(blockIdx, direction) =>
-                        handleMoveProductBlock(prod.id, blockIdx, direction)
-                      }
-                      onDeleteBlock={(blockIdx) => handleDeleteProductBlock(prod.id, blockIdx)}
+                      onUploadImageFile={uploadImageFile}
                     />
+
+                    <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/20 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setEditingProductId(null)}
+                        className="px-5 py-2.5 bg-white text-black font-mono text-xs font-bold tracking-[0.2em] uppercase hover:bg-white/90 transition-all flex items-center gap-2 border border-white"
+                      >
+                        <Check size={14} />
+                        <span>편집 닫기 (목록으로)</span>
+                      </button>
+                      <span className="font-mono text-[11px] text-white/45">
+                        수정 사항은 상단 [SAVE ALL]을 눌러 최종 저장하세요.
+                      </span>
+                    </div>
                   </div>
                 );
-              })}
+              })()}
+
+              {/* LOG POSTS LIST */}
+              <div className="space-y-3">
+                {data.products.map((prod, prodIdx) => {
+                  const blocks = getProductBlocks(prod);
+                  const currentSubtitle =
+                    prod.subtitle !== undefined
+                      ? prod.subtitle
+                      : prod.usage || prod.category || '';
+                  const isCurrentlyEditing = editingProductId === prod.id;
+
+                  return (
+                    <div
+                      key={prod.id}
+                      className={`border bg-black p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all ${
+                        isCurrentlyEditing
+                          ? 'border-white'
+                          : 'border-white/20 hover:border-white/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-4 flex-1 min-w-0">
+                        <div className="w-20 h-15 aspect-[4/3] border border-white/20 bg-neutral-900 overflow-hidden shrink-0">
+                          {prod.image && (
+                            <img
+                              src={resolveAssetUrl(prod.image)}
+                              alt={prod.name}
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap font-mono text-xs">
+                            <span className="text-white/55 tabular-nums">
+                              #{String(prodIdx + 1).padStart(2, '0')}
+                            </span>
+                            {currentSubtitle && (
+                              <>
+                                <span className="text-white/30">·</span>
+                                <span className="text-white/70 tabular-nums">{currentSubtitle}</span>
+                              </>
+                            )}
+                            <span className="text-white/30">·</span>
+                            <span className="text-white/45 text-[11px] tabular-nums">
+                              블록 {blocks.length}개
+                            </span>
+                          </div>
+                          <h4 className="text-base sm:text-lg font-syne font-bold text-white truncate">
+                            {prod.name || '제목 없음'}
+                          </h4>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 self-end md:self-center font-mono text-xs shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleMoveProduct(prodIdx, 'up')}
+                          disabled={prodIdx === 0}
+                          title="위로 이동"
+                          className="p-2 border border-white/20 hover:border-white disabled:opacity-30 text-white transition-colors"
+                        >
+                          <ArrowUp size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveProduct(prodIdx, 'down')}
+                          disabled={prodIdx === data.products.length - 1}
+                          title="아래로 이동"
+                          className="p-2 border border-white/20 hover:border-white disabled:opacity-30 text-white transition-colors"
+                        >
+                          <ArrowDown size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingProductId(isCurrentlyEditing ? null : prod.id)
+                          }
+                          className={`px-3 py-2 border uppercase tracking-wider flex items-center gap-1.5 transition-colors ${
+                            isCurrentlyEditing
+                              ? 'bg-white text-black border-white font-bold'
+                              : 'border-white/40 hover:border-white text-white hover:bg-white hover:text-black'
+                          }`}
+                        >
+                          <Edit2 size={13} />
+                          <span>{isCurrentlyEditing ? '편집 중' : '수정'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProduct(prod.id)}
+                          className="px-2.5 py-2 border border-red-500/40 text-red-400 hover:bg-red-950/60 transition-colors"
+                          title="삭제"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* ================================================================== */}
         {/* TAB 4: MULTI-SESSION JOIN RECRUITMENT (동시 다중 세션 모집 관리) */}

@@ -14,11 +14,35 @@ export interface ActivityItem {
   blocks?: RecoveryContentBlock[];
 }
 
+export type ContentBlockType =
+  | 'heading'
+  | 'text'
+  | 'image'
+  | 'quote'
+  | 'divider'
+  | 'list'
+  | 'callout';
+
+export type BlockAlign = 'left' | 'center' | 'right';
+export type BlockTextSize = 'sm' | 'base' | 'lg' | 'xl';
+export type ImageBlockWidth = 'full' | 'wide' | 'medium';
+export type DividerStyle = 'line' | 'short' | 'dots';
+export type QuoteStyle = 'bar' | 'card' | 'centered';
+export type ListStyle = 'bullet' | 'number';
+
 export interface RecoveryContentBlock {
   id: string;
-  type: 'heading' | 'text' | 'image';
+  type: ContentBlockType;
   content: string;
   caption?: string;
+  align?: BlockAlign;
+  textSize?: BlockTextSize;
+  headingLevel?: 1 | 2 | 3;
+  imageWidth?: ImageBlockWidth;
+  dividerStyle?: DividerStyle;
+  quoteStyle?: QuoteStyle;
+  listStyle?: ListStyle;
+  linkUrl?: string;
 }
 
 export interface AboutPageData {

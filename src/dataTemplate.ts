@@ -117,9 +117,55 @@ export const DEFAULT_NAGA_DATA: NagaAppData = {
 };
 
 function normalizeBlockType(type: unknown): RecoveryContentBlock['type'] {
-  if (type === 'image') return 'image';
-  if (type === 'heading') return 'heading';
+  if (
+    type === 'image' ||
+    type === 'heading' ||
+    type === 'quote' ||
+    type === 'divider' ||
+    type === 'list' ||
+    type === 'callout'
+  ) {
+    return type;
+  }
   return 'text';
+}
+
+function normalizeContentBlock(
+  b: Partial<RecoveryContentBlock>,
+  fallbackId: string
+): RecoveryContentBlock {
+  const blockType = normalizeBlockType(b.type);
+  const block: RecoveryContentBlock = {
+    id: b.id || fallbackId,
+    type: blockType,
+    content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
+    caption: b.caption ?? '',
+  };
+  if (b.align === 'left' || b.align === 'center' || b.align === 'right') {
+    block.align = b.align;
+  }
+  if (b.textSize === 'sm' || b.textSize === 'base' || b.textSize === 'lg' || b.textSize === 'xl') {
+    block.textSize = b.textSize;
+  }
+  if (b.headingLevel === 1 || b.headingLevel === 2 || b.headingLevel === 3) {
+    block.headingLevel = b.headingLevel;
+  }
+  if (b.imageWidth === 'full' || b.imageWidth === 'wide' || b.imageWidth === 'medium') {
+    block.imageWidth = b.imageWidth;
+  }
+  if (b.dividerStyle === 'line' || b.dividerStyle === 'short' || b.dividerStyle === 'dots') {
+    block.dividerStyle = b.dividerStyle;
+  }
+  if (b.quoteStyle === 'bar' || b.quoteStyle === 'card' || b.quoteStyle === 'centered') {
+    block.quoteStyle = b.quoteStyle;
+  }
+  if (b.listStyle === 'bullet' || b.listStyle === 'number') {
+    block.listStyle = b.listStyle;
+  }
+  if (typeof b.linkUrl === 'string' && b.linkUrl.trim()) {
+    block.linkUrl = b.linkUrl.trim();
+  }
+  return block;
 }
 
 export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined): NagaAppData {
@@ -168,15 +214,7 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
           title: typeof raw.about.title === 'string' ? raw.about.title : DEFAULT_ABOUT.title,
           blocks:
             Array.isArray(raw.about.blocks) && raw.about.blocks.length > 0
-              ? raw.about.blocks.map((b, bIdx) => {
-                  const blockType = normalizeBlockType(b.type);
-                  return {
-                    id: b.id || \`about-block-\${bIdx}\`,
-                    type: blockType,
-                    content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-                    caption: b.caption ?? '',
-                  };
-                })
+              ? raw.about.blocks.map((b, bIdx) => normalizeContentBlock(b, \`about-block-\${bIdx}\`))
               : DEFAULT_ABOUT.blocks,
         }
       : DEFAULT_ABOUT;
@@ -208,15 +246,9 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
           let resolvedBlocks: RecoveryContentBlock[];
           if (Array.isArray(prod.blocks) && prod.blocks.length > 0) {
-            resolvedBlocks = prod.blocks.map((b, bIdx) => {
-              const blockType = normalizeBlockType(b.type);
-              return {
-                id: b.id || \`\${prod.id || 'prod'}-block-\${bIdx}\`,
-                type: blockType,
-                content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-                caption: b.caption ?? '',
-              };
-            });
+            resolvedBlocks = prod.blocks.map((b, bIdx) =>
+              normalizeContentBlock(b, \`\${prod.id || 'prod'}-block-\${bIdx}\`)
+            );
           } else {
             resolvedBlocks = [];
             if (resolvedImages[0]) {
@@ -264,15 +296,9 @@ export function normalizeNagaData(raw: Partial<NagaAppData> | null | undefined):
 
           let resolvedBlocks: RecoveryContentBlock[];
           if (Array.isArray(act.blocks) && act.blocks.length > 0) {
-            resolvedBlocks = act.blocks.map((b, bIdx) => {
-              const blockType = normalizeBlockType(b.type);
-              return {
-                id: b.id || \`\${act.id || 'act'}-block-\${bIdx}\`,
-                type: blockType,
-                content: blockType === 'image' ? normalizeImageUrl(b.content) : (b.content ?? ''),
-                caption: b.caption ?? '',
-              };
-            });
+            resolvedBlocks = act.blocks.map((b, bIdx) =>
+              normalizeContentBlock(b, \`\${act.id || 'act'}-block-\${bIdx}\`)
+            );
           } else {
             resolvedBlocks = [];
             if (normalizedImages[0]) {

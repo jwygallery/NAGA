@@ -647,6 +647,7 @@ async function syncDatabaseToGitHub(reason: string, includeAppSourceFiles = fals
         'src/components/AdminLoginModal.tsx',
         'src/components/AdminConsoleModal.tsx',
         'src/components/BlogBlockListEditor.tsx',
+        'src/components/BlogPostBlocks.tsx',
         'server.ts',
         'netlify.toml',
         'netlify/functions/api.mjs',
