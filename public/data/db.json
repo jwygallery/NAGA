@@ -23,36 +23,62 @@
       "id": "act-04",
       "code": "[UPCOMING]",
       "date": "JUL, 2027",
-      "title": "2027 SEOUL DO-BUK MAIN CHALLENGE",
+      "title": "2027 SEOUL DO-BUK CHALLENGE",
       "distance": "20km",
       "elevation": "+2,000m 누적고도",
       "location": "도봉산 ~ 북한산 종주",
       "keyPoints": "북한산과 도봉산 등반",
       "gearRequired": "트레킹 기어, 물병, 헤드랜턴 (필수), 비상 보온 의류",
       "recoveryProtocol": "운동 중 전해질 음료 & 운동 후 수제 그릭요거트 제공",
-      "description": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
+      "description": "Dobongsan–Bukhansan Traverse: Route Reference\nLinking Dobongsan (north-to-south) and Bukhansan's main fortress ridge (east-to-west) creates a continuous granite ridgeline across northern Seoul. Subway access at both ends and three built-in bailout gates make it manageable without a car, provided you manage winter daylight and pace.\n\nRoute structure and pacing\nAllow 9–12+ hours total including rests for the full linkup. The Bukhansan main ridge alone covers approximately 10.6–15 km in 5–7.5 hours of moving time depending on your descent branch and footing conditions.\n\nSegment 1 (Dobongsan, N→S): Start at Dobongsan Station (Lines 1·7), enter through Dobong Visitor Center, climb via Podae or Darak Ridge past Sinseondae beside Jaunbong (739.5 m), and drop past Uiam (542 m) to Ui-dong / Bukhansan Ui Station (Ui LRT).\n\nSegment 2 (Bukhansan Main Ridge, E→W): Climb from Baegundae Visitor Center over Harujae to Baegunbong Ammun and Baegundae (836 m), then follow the fortress ridge south and west through Daedongmun, Daenammun, Samobawi, Bibong (560 m), Hyangnobong (535 m), and Jokduribong (331 m) down to Bulgwang Station (Lines 3·6).\n\n전체 소요 시간은 휴식 포함 약 9~12시간 이상이며, 북한산 주능선 구간만 이동 시 약 10.6~15 km (5~7.5시간)입니다. 도봉산역에서 출발해 신선대(자운봉 739.5m)와 우이암(542m)을 거쳐 우이동(북한산우이역)으로 내려온 뒤, 백운대(836m)를 지나 대동문·대남문·비봉능선·족두리봉을 통해 불광역으로 하산합니다.",
       "images": [
-        "/uploads/1797396634517_023________________1__-medium-size.jpg",
+        "/uploads/1798519306535_dobongsan_bukhansan_course_map.jpg",
         "/uploads/1797396661331_018________________1__-medium-size.jpg"
       ],
       "blocks": [
         {
-          "id": "act-04-block-img-0",
-          "type": "image",
-          "content": "/uploads/1797396634517_023________________1__-medium-size.jpg",
-          "caption": "도봉산 신선대"
+          "id": "act-04-block-txt-0",
+          "type": "quote",
+          "content": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
+          "caption": "작성자: 유지우",
+          "quoteStyle": "bar"
         },
         {
-          "id": "act-04-block-txt-0",
+          "id": "act-act-04-blk-1798519308344-lht3",
+          "type": "image",
+          "content": "/uploads/1798519306535_dobongsan_bukhansan_course_map.jpg",
+          "caption": "도봉산-북한산 종주 코스",
+          "align": "center",
+          "imageWidth": "full"
+        },
+        {
+          "id": "act-act-04-blk-1798519359334-pe5x",
           "type": "text",
-          "content": "서울의 아름다운 두 명산, 도봉산과 북한산을 한번에 등반하는 여정. ",
-          "caption": ""
+          "content": "Dobongsan–Bukhansan Traverse: Route Reference\nLinking Dobongsan (north-to-south) and Bukhansan's main fortress ridge (east-to-west) creates a continuous granite ridgeline across northern Seoul. Subway access at both ends and three built-in bailout gates make it manageable without a car, provided you manage winter daylight and pace.\n\nRoute structure and pacing\nAllow 9–12+ hours total including rests for the full linkup. The Bukhansan main ridge alone covers approximately 10.6–15 km in 5–7.5 hours of moving time depending on your descent branch and footing conditions.\n\nSegment 1 (Dobongsan, N→S): Start at Dobongsan Station (Lines 1·7), enter through Dobong Visitor Center, climb via Podae or Darak Ridge past Sinseondae beside Jaunbong (739.5 m), and drop past Uiam (542 m) to Ui-dong / Bukhansan Ui Station (Ui LRT).\n\nSegment 2 (Bukhansan Main Ridge, E→W): Climb from Baegundae Visitor Center over Harujae to Baegunbong Ammun and Baegundae (836 m), then follow the fortress ridge south and west through Daedongmun, Daenammun, Samobawi, Bibong (560 m), Hyangnobong (535 m), and Jokduribong (331 m) down to Bulgwang Station (Lines 3·6).",
+          "caption": "",
+          "align": "left",
+          "textSize": "base"
+        },
+        {
+          "id": "act-act-04-blk-1798519418399-nagh",
+          "type": "divider",
+          "content": "",
+          "caption": "",
+          "dividerStyle": "line"
+        },
+        {
+          "id": "act-act-04-blk-1798519420855-yn40",
+          "type": "text",
+          "content": "전체 소요 시간은 휴식 포함 약 9~12시간 이상이며, 북한산 주능선 구간만 이동 시 약 10.6~15 km (5~7.5시간)입니다. 도봉산역에서 출발해 신선대(자운봉 739.5m)와 우이암(542m)을 거쳐 우이동(북한산우이역)으로 내려온 뒤, 백운대(836m)를 지나 대동문·대남문·비봉능선·족두리봉을 통해 불광역으로 하산합니다.",
+          "caption": "",
+          "align": "left",
+          "textSize": "base"
         },
         {
           "id": "act-04-block-1797396662780-rzd2",
           "type": "image",
           "content": "/uploads/1797396661331_018________________1__-medium-size.jpg",
-          "caption": "북한산"
+          "caption": "북한산 백운대"
         }
       ]
     }
