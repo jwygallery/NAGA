@@ -30,7 +30,7 @@ export const DEFAULT_ABOUT: AboutPageData = {
     {
       "id": "about-blk-1798517614253-eqom",
       "type": "text",
-      "content": "NAGA (National Alpine Guard Association) is a Seoul-based collective documenting and practicing outdoor activity and recovery culture.",
+      "content": "NAGA (National Alpine Guard Association) is a Seoul-based organization documenting and practicing outdoor activity and recovery culture.",
       "caption": "",
       "align": "left",
       "textSize": "base"
