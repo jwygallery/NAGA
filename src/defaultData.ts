@@ -36,12 +36,12 @@ export const DEFAULT_ABOUT: AboutPageData = {
       "textSize": "base"
     },
     {
-      "id": "about-blk-1798540377933-2ewl",
-      "type": "quote",
+      "id": "about-blk-1798540484365-m3xi",
+      "type": "heading",
       "content": "[나가 공식 블로그](https://m.blog.naver.com/iamcoolkorean)",
       "caption": "",
       "align": "left",
-      "quoteStyle": "bar"
+      "headingLevel": 2
     }
   ]
 };
