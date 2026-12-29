@@ -78,16 +78,19 @@ function applyClientPageSeo(seo: PageSeoMetadata) {
   upsertLinkTag('alternate', seo.hreflangEn, 'en');
   upsertLinkTag('alternate', seo.hreflangDefault, 'x-default');
 
-  let jsonLdEl =
-    (document.getElementById('naga-json-ld') as HTMLScriptElement | null) ||
-    (document.head.querySelector('script[type="application/ld+json"]') as HTMLScriptElement | null);
-  if (!jsonLdEl) {
-    jsonLdEl = document.createElement('script');
-    jsonLdEl.id = 'naga-json-ld';
-    jsonLdEl.type = 'application/ld+json';
-    document.head.appendChild(jsonLdEl);
+  const existingArticleLd = document.getElementById('naga-article-json-ld') as HTMLScriptElement | null;
+  if (seo.ogType === 'article') {
+    let articleLdEl = existingArticleLd;
+    if (!articleLdEl) {
+      articleLdEl = document.createElement('script');
+      articleLdEl.id = 'naga-article-json-ld';
+      articleLdEl.type = 'application/ld+json';
+      document.head.appendChild(articleLdEl);
+    }
+    articleLdEl.textContent = JSON.stringify(seo.jsonLd, null, 2);
+  } else if (existingArticleLd) {
+    existingArticleLd.remove();
   }
-  jsonLdEl.textContent = JSON.stringify(seo.jsonLd, null, 2);
 }
 
 interface SubViewFooterProps {
@@ -858,17 +861,6 @@ export default function App() {
                 {/* Right Side: Informational Column Right-Aligned */}
                 <div className="font-mono text-[11px] sm:text-sm tracking-[0.14em] sm:tracking-[0.16em] text-white/80 uppercase pt-3 lg:pt-2 border-t border-white/10 lg:border-t-0 w-full lg:w-auto text-left lg:text-right lg:ml-auto">
                   <div className="space-y-1.5 sm:space-y-2.5">
-                    <div className="break-words">
-                      INSTAGRAM:{' '}
-                      <a
-                        href="https://instagram.com/nationalalpineguard"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="underline underline-offset-4 hover:text-white transition-colors"
-                      >
-                        @nationalalpineguard
-                      </a>
-                    </div>
                     <div>SEOUL, KOREA · EST. 2024</div>
                     <div className="pt-0.5">
                       <button

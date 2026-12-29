@@ -542,11 +542,13 @@ export function resolvePageSeo(
       },
       author: {
         '@type': 'Organization',
-        name: DEFAULT_SITE_NAME,
+        name: 'NAGA',
+        url: 'https://nationalalpineguard.com',
       },
       publisher: {
         '@type': 'Organization',
-        name: DEFAULT_SITE_NAME,
+        name: 'NAGA',
+        url: 'https://nationalalpineguard.com',
         logo: {
           '@type': 'ImageObject',
           url: logoUrl,
@@ -557,13 +559,17 @@ export function resolvePageSeo(
     jsonLd = {
       '@context': 'https://schema.org',
       '@type': 'Organization',
-      name: DEFAULT_SITE_NAME,
-      alternateName: 'National Alpine Guard Association',
-      url: canonicalUrl,
-      description,
-      image: imageUrl,
-      logo: logoUrl,
-      sameAs: ['https://instagram.com/nationalalpineguard'],
+      name: 'NAGA',
+      alternateName: ['National Alpine Guard Association', 'NAGA™'],
+      url: 'https://nationalalpineguard.com',
+      logo: 'https://nationalalpineguard.com/assets/aistudio/IMG_0423_817b9be8.jpeg',
+      description:
+        'NAGA (National Alpine Guard Association) is a Seoul-based collective documenting and practicing outdoor activity and recovery culture.',
+      areaServed: 'Seoul, South Korea',
+      sameAs: [
+        'https://www.instagram.com/nationalalpineguard/',
+        'https://blog.naver.com/iamcoolkorean',
+      ],
     };
   }
 
@@ -705,13 +711,15 @@ export function injectSeoIntoHtml(rawHtml: string, seo: PageSeoMetadata): string
     `$1\n${dynamicLinkBlock}`
   );
 
-  // Replace JSON-LD script block
-  if (/<script\b[^>]*type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/i.test(html)) {
-    html = html.replace(
-      /<script\b[^>]*type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/i,
-      jsonLdScript
-    );
-  } else {
+  // Preserve static Organization JSON-LD (#naga-org-json-ld); inject article JSON-LD only for article pages
+  html = html.replace(
+    /\s*<script\b[^>]*id="naga-article-json-ld"[^>]*>[\s\S]*?<\/script>/gi,
+    ''
+  );
+  if (seo.ogType === 'article') {
+    const articleJsonLdScript = `<script id="naga-article-json-ld" type="application/ld+json">\n${safeSerializeJsonLd(seo.jsonLd)}\n    </script>`;
+    html = html.replace(/<\/head>/i, `    ${articleJsonLdScript}\n  </head>`);
+  } else if (!/<script\b[^>]*id="naga-org-json-ld"[^>]*>/i.test(html)) {
     html = html.replace(/<\/head>/i, `    ${jsonLdScript}\n  </head>`);
   }
 
